@@ -222,6 +222,7 @@ if (typeof document !== "undefined") {
   const WX = c => c === 0 ? "sun" : c <= 2 ? "cloudsun" : c === 3 ? "cloud" : c <= 48 ? "fog" : c <= 82 ? "rain" : "storm";
   const LABEL = { food: "Food", snack: "Snack", spot: "Spot", act: "Activity", stay: "Stay", info: "Info", free: "Free time" };
   P.free = P.sun;
+  P.star = "M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z";
   const WD = { Sabtu: "Saturday", Minggu: "Sunday", Senin: "Monday", Selasa: "Tuesday", Rabu: "Wednesday", Kamis: "Thursday", Jumat: "Friday" };
   const MO = { Des: "December", Jan: "January" };
   const dparts = d => { const s = d.name.split(" "); return { w: WD[s[0]] || s[0], n: s[1], m: MO[s[2]] || s[2] }; };
@@ -603,7 +604,9 @@ if (typeof document !== "undefined") {
   }
 
   // the restaurant options, swiped sideways like the Plan B cards
-  const credit = o => o.by ? `<span class="c by">${I("user")}Request by ${esc(o.by)}</span>` : "";
+  // Ko Tedy is not on the trip: a credit to him is a recommendation, not a request
+  const byChip = (by, pre) => !by ? "" : /^\s*ko\s+tedy\s*$/i.test(by) ? `<span class="c by tedy">${I("star")}Recommended by Ko Tedy</span>` : `<span class="c by">${I("user")}${pre}${esc(by)}</span>`;
+  const credit = o => byChip(o.by, "Request by ");
   const photoOf = o => o.p && D.gal && D.gal[o.p] && D.gal[o.p][0];
   const picImg = (g, alt) => g[3] ? `<img data-pic="${esc(g[0])}" alt="${esc(alt)}" hidden>` : `<img src="img/${esc(g[0])}.jpg" alt="${esc(alt)}" loading="lazy">`;
   const fillPics = box => box.querySelectorAll("img[data-pic]").forEach(im => window.TRIP && TRIP.pic(im.dataset.pic).then(u => { if (u) { im.src = u; im.hidden = false; } }));
@@ -635,7 +638,7 @@ if (typeof document !== "undefined") {
       <div class="bd">
         <div class="tt"><b>${esc(it.title)}</b></div>
         ${place ? `<div class="sub">${esc(place)}</div>` : ""}
-        <div class="ch"><span class="c k-${cat}">${I(cat === "snack" ? "snack" : it.t)}${LABEL[cat]}</span>${it.kid ? `<span class="c">${I("kids")}Kids friendly</span>` : ""}${wx && !(out && rain && rain.p >= RAIN) ? `<span class="c">${I(wx.i)}${wx.p}%</span>` : ""}${it.d ? `<span class="c">${I("clock")}${dur(it.d)}</span>` : ""}${it.sug ? (() => { const vs = voteStats(it.sug); return `<span class="c sg">${optsOf(it).length} picks${vs.totalVotes ? " · " + vs.totalVotes + " vote" : ""}</span>`; })() : ""}${hasFoodMenu(it) ? (() => { const os = orderStats(orderKey(day, it), it); return os.totalN ? `<span class="c sg">${os.totalN} ordered</span>` : ""; })() : ""}${it.by ? `<span class="c by">${I("user")}${esc(it.by)}</span>` : ""}${L2.length && !out ? `<button class="c pbl" data-pb="${esc(it.id)}">${I("rain")}Plan B</button>` : ""}${it.pb ? `<span class="c pbl">Plan B</span><button class="c pbu" data-pbu="${esc(it.id)}">Undo</button>` : ""}</div>
+        <div class="ch"><span class="c k-${cat}">${I(cat === "snack" ? "snack" : it.t)}${LABEL[cat]}</span>${it.kid ? `<span class="c">${I("kids")}Kids friendly</span>` : ""}${wx && !(out && rain && rain.p >= RAIN) ? `<span class="c">${I(wx.i)}${wx.p}%</span>` : ""}${it.d ? `<span class="c">${I("clock")}${dur(it.d)}</span>` : ""}${it.sug ? (() => { const vs = voteStats(it.sug); return `<span class="c sg">${optsOf(it).length} picks${vs.totalVotes ? " · " + vs.totalVotes + " vote" : ""}</span>`; })() : ""}${hasFoodMenu(it) ? (() => { const os = orderStats(orderKey(day, it), it); return os.totalN ? `<span class="c sg">${os.totalN} ordered</span>` : ""; })() : ""}${byChip(it.by, "")}${L2.length && !out ? `<button class="c pbl" data-pb="${esc(it.id)}">${I("rain")}Plan B</button>` : ""}${it.pb ? `<span class="c pbl">Plan B</span><button class="c pbu" data-pbu="${esc(it.id)}">Undo</button>` : ""}</div>
         ${it.pb ? `<p class="nt">Ganti dari ${esc(it.pb.o.title)}</p>` : ""}
         ${out && rain && rain.p >= RAIN ? `<p class="nt rn">${I("rain")}Hujan ${rain.p}% sekitar jam ${fmt(rain.h * 60)}</p>` : ""}
         ${it.note ? `<p class="nt">${esc(it.note)}</p>` : ""}
