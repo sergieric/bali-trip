@@ -82,7 +82,7 @@
   const formOpen = () => !document.getElementById("msf").hidden || !document.getElementById("sheet").hidden && !!document.querySelector("#sheet form");
 
   // ---------- where the group total went ----------
-  const CAT = { "Hotel + Villa": "#2e6b3f", Flights: "#2f7fb5", Transport: "#c98a14", Food: "#d9583b", Others: "#7a5fa8" }, MORE = ["#3a9c93", "#b0487c", "#6b7280"];
+  const CAT = { "Hotel + Villa": "#2e6b3f", Flights: "#2f7fb5", Transport: "#c98a14", Food: "#d9583b", Activities: "#3a9c93", Others: "#7a5fa8" }, MORE = ["#b0487c", "#6b7280"];
   function groups() { // cats and rows come from the backend; sheetRows alone is used only when it covers the whole total
     const spend = (L.rows || L.sheetRows || []).filter(r => !r.transfer);
     let cats = L.cats;
@@ -100,6 +100,19 @@
     });
     return R;
   }
+  function catView(cats) { // rings or bars; each phone keeps its own choice
+    const box = h("div"), seg = h("div", { class: "seg mseg", role: "group", "aria-label": "View" });
+    const set = v => {
+      ls.set("bali.ms.catview", v);
+      [...seg.children].forEach(b => b.setAttribute("aria-pressed", String(b.dataset.v === v)));
+      box.replaceChildren(v === "bars"
+        ? h("div", { class: "cbars" }, cats.map(c => h("div", null, h("span", { text: c.name }), h("b", { text: pct(c.total) }), h("div", { class: "cbar" }, h("i", { style: "background:" + c.col + ";width:" + Math.max(1, c.total / L.total * 100) + "%" })))))
+        : h("div", { class: "rings" }, rings(cats), h("div", { class: "rg" }, cats.map(c => h("div", null, h("i", { style: "background:" + c.col }), h("b", { text: pct(c.total) }), h("span", { text: c.name }))))));
+    };
+    [["rings", "Rings"], ["bars", "Bars"]].forEach(([v, t]) => seg.append(h("button", { type: "button", "data-v": v, onclick: () => set(v), text: t })));
+    set(ls.get("bali.ms.catview") === "bars" ? "bars" : "rings");
+    return h("div", null, seg, box);
+  }
   const pct = v => { const p = L.total ? v / L.total * 100 : 0; return p > 0 && p < 1 ? "<1%" : Math.round(p) + "%"; };
   function win(title, ...kids) { // one window for Group total, Settle up and Not picked yet
     const w = document.getElementById("mscat"), inn = w.querySelector(".in");
@@ -111,7 +124,7 @@
       h("p", { class: "mscsum" }, h("b", { text: rp(L.total) }), h("span", { text: "Your share " + rp(L.spent && L.spent[L.me]) })));
     if (!g.cats.length) inn.append(h("p", { class: "msnote", text: "No spending yet." }));
     else if (!g.ok) inn.append(h("p", { class: "msnote", text: "The breakdown is not complete yet. Tap Refresh and open this again." }));
-    else inn.append(h("div", { class: "rings" }, rings(g.cats), h("div", { class: "rg" }, g.cats.map(c => h("div", null, h("i", { style: "background:" + c.col }), h("b", { text: pct(c.total) }), h("span", { text: c.name }))))),
+    else inn.append(catView(g.cats),
       ...g.cats.map(c => h("details", { class: "mn" }, h("summary", null, h("i", { class: "mscd", style: "background:" + c.col }), h("span", { text: c.name }), h("b", { text: rp(c.total) })),
         c.rows.map(r => h("div", { class: "mi" }, h("span", null, r.name, h("small", { text: "paid by " + (typeof r.payer === "number" ? nm(r.payer) : r.payer) })), h("b", { text: rp(r.total) }))))));
     const open = L.receipts.filter(r => !r.final).length;
@@ -355,7 +368,7 @@
     const job = jobId();
     const name = h("input", { type: "text", maxlength: "60", "aria-label": "Name", placeholder: "Parkir, bensin, tiket…" });
     const amt = money(h("input", { type: "text", inputmode: "numeric", "aria-label": "Amount", placeholder: "30.000" }));
-    const cat = h("select", { "aria-label": "Category" }, ["Food", "Transport", "Hotel + Villa", "Flights", "Others"].map(c => h("option", { text: c })));
+    const cat = h("select", { "aria-label": "Category" }, ["Food", "Transport", "Hotel + Villa", "Flights", "Activities", "Others"].map(c => h("option", { text: c })));
     let payer = auth.me; const who = new Set([0, 1, 2]);
     const pay = h("div", { class: "msfor" }); const shr = h("div", { class: "msfor" });
     const drawP = () => { pay.replaceChildren(h("span", { text: "Paid by" }), ...[0, 1, 2].map(i => h("button", { type: "button", class: "msp" + (payer === i ? " on" : ""), onclick: () => { payer = i; drawP(); }, text: nm(i) }))); shr.replaceChildren(h("span", { text: "Shared by" }), ...[0, 1, 2].map(i => h("button", { type: "button", class: "msp" + (who.has(i) ? " on" : ""), "aria-pressed": who.has(i) ? "true" : "false", onclick: () => { who.has(i) ? who.delete(i) : who.add(i); drawP(); }, text: nm(i) }))); };
