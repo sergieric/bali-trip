@@ -148,6 +148,46 @@ if (typeof document !== "undefined") {
 
   function wxFor(p, di) { const Q = D.places[p]; const w = Q && D.weather[Q[3]] && D.weather[Q[3]][di]; return w ? { i: WX(w[0]), p: w[1] } : null; }
 
+  // fresh forecast from Open-Meteo, one request per region; the last answer is kept for when there is no signal
+  const WXH = 3 * 36e5, REG = Object.keys(D.weather);
+  function useWx(x) {
+    if (!x || !x.w) return false;
+    REG.forEach(k => { (x.w[k] || []).forEach((v, i) => { if (v && D.weather[k][i]) D.weather[k][i] = v; }); (x.t && x.t[k] || []).forEach((v, i) => { if (v && D.temp && D.temp[k] && D.temp[k][i]) D.temp[k][i] = v; }); });
+    const e = $("#wx-at"); if (e) e.textContent = "Terakhir diperbarui " + new Date(x.at).toLocaleString("id-ID", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) + ".";
+    return true;
+  }
+  async function freshWx() {
+    const old = store.get("wx"), last = new Date(DAY0 + (D.days.length - 1) * 864e5);
+    if (document.hidden || old && Date.now() - old.at < WXH || Date.now() > DAY0 + D.days.length * 864e5) return;
+    const iso = d => d.toISOString().slice(0, 10), mid = REG.map(k => { const L = Object.values(D.places).filter(q => q[3] === k), avg = i => (L.reduce((a, q) => a + q[i], 0) / L.length).toFixed(2); return [avg(1), avg(2)]; });
+    try {
+      const r = await fetch("https://api.open-meteo.com/v1/forecast?latitude=" + mid.map(m => m[0]) + "&longitude=" + mid.map(m => m[1]) + "&daily=weather_code,precipitation_probability_max,temperature_2m_max,temperature_2m_min&timezone=Asia%2FMakassar&start_date=" + iso(new Date(DAY0)) + "&end_date=" + iso(last));
+      const j = [].concat(await r.json()); if (!r.ok || j.length !== REG.length) return;
+      const x = { at: Date.now(), w: {}, t: {} }, n = v => typeof v === "number";
+      j.forEach((q, i) => { const d = q.daily; x.w[REG[i]] = d.time.map((_, k) => n(d.weather_code[k]) && n(d.precipitation_probability_max[k]) ? [d.weather_code[k], d.precipitation_probability_max[k]] : null); x.t[REG[i]] = d.time.map((_, k) => n(d.temperature_2m_max[k]) && n(d.temperature_2m_min[k]) ? [d.temperature_2m_max[k], d.temperature_2m_min[k]] : null); });
+      store.set("wx", x); useWx(x); renderDay();
+    } catch (e) { } // no signal: the last forecast stays
+  }
+
+  // tap to call; the added ones are shared with the other phones like itinerary edits
+  const telOf = t => { const s = String(t).replace(/[^\d+]/g, ""); return /^0/.test(s) ? "+62" + s.slice(1) : /^62/.test(s) ? "+" + s : s; };
+  function renderContacts() {
+    const box = $("#x-contacts"); if (!box) return;
+    const added = store.get("items.contacts") || [], row = (c, i) => { const t = telOf(c.t), mob = /^\+628/.test(t); return `<div class="ct"><div><b>${esc(c.n)}</b><span>${esc(c.i ? c.i + " · " : "")}${esc(c.t)}</span></div><a class="msp on" href="tel:${esc(t)}">Call</a>${mob ? `<a class="msp" href="https://wa.me/${t.slice(1)}" target="_blank" rel="noopener">WA</a>` : ""}${i == null ? "" : `<button class="msp" data-ctdel="${i}" aria-label="Remove ${esc(c.n)}">×</button>`}</div>`; };
+    box.innerHTML = `<h3>${I("user")}Contacts</h3>${(D.contacts || []).map(c => row(c)).join("")}${added.map(row).join("")}
+      <details class="ctadd"><summary>Add contact</summary><form><input name="n" maxlength="40" placeholder="Sopir HiAce" aria-label="Name" required><input name="t" type="tel" inputmode="tel" maxlength="20" placeholder="0812…" aria-label="Phone number" required><p class="unc" hidden>Nomornya belum benar.</p><button class="btn add" type="submit">Save</button></form><p class="mnote">Semua yang pakai app ini bisa lihat.</p></details>`;
+  }
+  document.addEventListener("submit", e => {
+    const f = e.target.closest("#x-contacts form"); if (!f) return; e.preventDefault();
+    const t = f.t.value.trim(); if (!/^\+?\d{3,15}$/.test(telOf(t))) { f.querySelector(".unc").hidden = false; return; }
+    store.set("items.contacts", (store.get("items.contacts") || []).concat({ n: f.n.value.trim(), t })); renderContacts();
+  });
+  document.addEventListener("click", e => {
+    const b = e.target.closest("[data-ctdel]"); if (!b) return;
+    if (b.dataset.ok) { const L = store.get("items.contacts") || []; L.splice(+b.dataset.ctdel, 1); store.set("items.contacts", L); renderContacts(); }
+    else { b.dataset.ok = 1; b.textContent = "Remove?"; setTimeout(() => { if (b.isConnected) { delete b.dataset.ok; b.textContent = "×"; } }, 3000); }
+  });
+
   function renderTrip() {
     const now = Date.now(), dayMs = 864e5, start = DAY0 - 7 * 36e5, n = D.days.length;
     let label, pct;
@@ -527,8 +567,10 @@ if (typeof document !== "undefined") {
   F("gal").addEventListener("touchend", e => { if (gx == null) return; const dx = e.changedTouches[0].clientX - gx, dy = e.changedTouches[0].clientY - gy; gx = null; if (gal && gal.L.length > 1 && Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.5) { e.preventDefault(); galStep(dx < 0 ? 1 : -1); } });
   fillPlaces();
 
-  renderTrip(); renderDates(); renderDay(); renderCredits(); show(tab);
-  window.APP = { refresh() { renderDates(); renderDay(); if (tab === "map") renderMap(); } };
+  useWx(store.get("wx"));
+  renderTrip(); renderDates(); renderDay(); renderCredits(); renderContacts(); show(tab);
+  window.APP = { refresh() { renderDates(); renderDay(); if (tab === "map") renderMap(); if (!$("#x-contacts .ctadd[open]")) renderContacts(); } };
+  freshWx(); setInterval(freshWx, 6e5); document.addEventListener("visibilitychange", freshWx); addEventListener("online", freshWx);
   window.addEventListener("load", initSort);
 }
 }

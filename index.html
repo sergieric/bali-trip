@@ -352,13 +352,14 @@ body.locked header,body.locked main,body.locked nav,body.locked .dates,body.lock
 .mscsum{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin:0 0 14px}.mscsum b{font-size:22px;font-weight:800}.mscsum span{font-size:13px;color:var(--mute);text-align:right}
 #mscat .rings,.cbars{margin-bottom:14px}.mseg{background:var(--soft);border-color:var(--line)}.cbars{display:grid;gap:11px}.cbars>div{display:grid;grid-template-columns:1fr auto;gap:4px 10px;font-size:13px}.cbars b{font-weight:700}.cbar{grid-column:1/-1;height:10px;border-radius:9px;background:var(--line);overflow:hidden}.cbar i{display:block;height:100%;border-radius:9px}#mscat summary{display:flex;align-items:center;gap:8px;min-height:40px}#mscat summary span{flex:1}#mscat summary::after{content:"›";color:var(--mute);transition:transform .15s}#mscat details[open] summary::after{transform:rotate(90deg)}#mscat .mscd{width:12px;height:12px;border-radius:50%;flex:none}
 .msopen{font:inherit;color:inherit;text-align:left;display:block;width:100%;border:0;background:var(--bg);border-radius:14px;padding:10px 12px;margin:0 0 8px;cursor:pointer}.msopen>b{font-size:14.5px}
-.mspay{border-top:1px solid var(--line);padding:12px 0}.msacc{display:grid;background:var(--bg);border-radius:12px;padding:8px 12px;margin:8px 0}.msacc span{font-size:12px;color:var(--mute)}.msacc b{font-size:17px;letter-spacing:.03em;user-select:all;-webkit-user-select:all}
+.msund{align-items:center;padding:6px 0}.msund span{white-space:normal!important}.mspay{border-top:1px solid var(--line);padding:12px 0}.msacc{display:grid;background:var(--bg);border-radius:12px;padding:8px 12px;margin:8px 0}.msacc span{font-size:12px;color:var(--mute)}.msacc b{font-size:17px;letter-spacing:.03em;user-select:all;-webkit-user-select:all}
 .msp.warnb{color:#9a7420;background:#f6ecd2;border-color:#e8c77a}
 .msphoto{width:100%;max-height:220px;object-fit:cover;object-position:top;border-radius:12px;display:block;margin:4px 0 8px}.msphoto.full{max-height:none}
 .gi{touch-action:pan-y}.gpost{position:absolute;inset:0;display:grid;align-content:center;justify-items:center;gap:6px;padding:20px 60px;text-align:center;color:var(--ink);text-decoration:none}.gpost b{font-size:18px}.gpost small{color:var(--mute)}.gpost em{font-style:normal;font-weight:600;color:#fff;background:var(--acc);border-radius:999px;padding:8px 16px;margin-top:4px}
 /* swipe down to close */
 #sheet .in,#info .in,#gal .in,#edit .in,#msb .in,#mscat .in,#msf .in{overscroll-behavior:contain;will-change:transform}
 #sheet .in::before,#info .in::before,#gal .in::before,#edit .in::before,#msb .in::before,#mscat .in::before,#msf .in::before{content:"";display:block;width:40px;height:5px;border-radius:9px;background:var(--rail);margin:-4px auto 10px;justify-self:center}
+#x-info>h2:first-child{display:none}.ct{display:flex;align-items:center;gap:6px;padding:9px 0;border-top:1px solid var(--line)}.ct>div{flex:1;min-width:0;display:grid}.ct b{font-size:14px;font-weight:600}.ct span{font-size:12.5px;color:var(--mute);overflow-wrap:anywhere}.ct .msp{display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px}.ctadd{border-top:1px solid var(--line);padding-top:12px}.ctadd form{display:grid;gap:8px;margin-top:10px}.ctadd input{font:inherit;font-size:16px;padding:11px 12px;border:1px solid var(--line);border-radius:12px;width:100%;min-width:0}
 #msask{position:fixed;inset:0;z-index:28;background:rgba(18,26,20,.55);display:grid;place-items:center;padding:24px}#msask[hidden]{display:none}
 #msask .in{background:var(--card);border-radius:24px;padding:22px 20px;width:100%;max-width:340px;display:grid;gap:10px;text-align:center}#msask h3,#msask p{margin:0}#msask .msamt{font-size:24px;font-weight:800}#msask .mswho{font-weight:600}#msask .btn{width:100%;margin:0}#msask .btn.big{background:var(--acc);color:#fff}#msask .btn:disabled{opacity:.6}
 #si-bank{display:grid;gap:10px;text-align:left}#si-form[hidden],#si-bank[hidden]{display:none}#si-bank h3,#si-bank p{margin:0}#si-bank label{display:grid;gap:4px;font-size:13px;color:var(--mute)}
@@ -670,6 +671,8 @@ fill="#FFFFFF" stroke="#2B2118" stroke-width="7" stroke-linejoin="round"/>
 </div><div><b>Food and other spending</b><p>Scan a receipt or use Add expenses.</p></div></div>
 </section>
 <section class="panel" id="p-info" hidden>
+  <h2>Trip Info</h2>
+  <div class="box" id="x-contacts"></div>
   <div id="x-info"></div>
 </section>
 </main>

@@ -83,6 +83,7 @@
 
   // ---------- where the group total went ----------
   const CAT = { "Hotel + Villa": "#2e6b3f", Flights: "#2f7fb5", Transport: "#c98a14", Food: "#d9583b", Activities: "#3a9c93", Others: "#7a5fa8" }, MORE = ["#b0487c", "#6b7280"];
+  const CATS = ["Food", "Transport", "Hotel + Villa", "Flights", "Activities", "Others"];
   function groups() { // cats and rows come from the backend; sheetRows alone is used only when it covers the whole total
     const spend = (L.rows || L.sheetRows || []).filter(r => !r.transfer);
     let cats = L.cats;
@@ -157,9 +158,23 @@
             p.from === me ? h("button", { class: "msp", onclick: () => copy(String(p.amount), "Amount copied."), text: "Copy amount" }) : null,
             L.openItems && (p.from === me || p.to === me || admin) ? h("button", { class: "msp", onclick: () => askPaid(p, key), text: "Mark as paid" }) : null));
       }),
+      (L.transfers || []).length ? h("div", { class: "mspay" }, h("b", { text: "Already paid" }), ...L.transfers.map(p => h("div", { class: "msith msund" }, h("span", { text: nm(p.from) + " → " + nm(p.to) + " · " + rp(p.amount) + (p.date ? " · " + p.date : "") }),
+        p.from === me || p.to === me || admin ? h("button", { class: "msp", onclick: () => askUndo(p), text: "Undo" }) : null))) : null,
       can ? h("div", { class: "mspay" }, h("div", { class: "msith" }, h("b", { text: "My account" }), h("button", { class: "msp", onclick: () => openAccount(), text: L.account ? "Edit" : "Add" })),
         L.account ? h("div", { class: "msacc" }, h("span", { text: L.account.bank + (L.account.holder ? " · " + L.account.holder : "") }), h("b", { text: L.account.number })) : null,
         h("p", { class: "msnote", text: "Only the person who has to pay you can see it." })) : null);
+  }
+  function askUndo(p) { // takes back one Mark as paid
+    const w = document.getElementById("msask"), inn = w.querySelector(".in"), shut = () => w.hidden = true;
+    const yes = h("button", { type: "button", class: "btn big", text: "Ya, batalkan", onclick: async () => {
+      if (yes.disabled) return; yes.disabled = no.disabled = true; yes.textContent = "Menyimpan…"; busy++; seq++;
+      const j = await api({ api: "undoSettle", job: p.job }); busy--; shut();
+      if (j.ok) { setList(j.result); render(); drawSettle(); msg("Undone."); } else if (!onAuth(j)) drawSettle(j.net ? "No connection. Nothing changed. Try Undo again when there is signal." : j.error);
+    } });
+    const no = h("button", { type: "button", class: "btn", text: "Tidak", onclick: shut });
+    inn.replaceChildren(h("h3", { text: "Batalkan tanda lunas ini?" }), h("p", { class: "mswho", text: nm(p.from) + " → " + nm(p.to) }), h("b", { class: "msamt", text: rp(p.amount) }),
+      h("p", { class: "msnote", text: "Tagihannya muncul lagi untuk semua orang. Uang yang sudah ditransfer tidak ikut kembali." }), no, yes);
+    w.hidden = false; no.focus();
   }
   function askPaid(p, key) { // nothing is written until "Ya, sudah" is tapped here
     const w = document.getElementById("msask"), inn = w.querySelector(".in"), shut = () => w.hidden = true;
@@ -301,6 +316,7 @@
     let payer = b0.payer; const pay = h("div", { class: "msfor" });
     const drawP = () => pay.replaceChildren(h("span", { text: "Paid by" }), ...[0, 1, 2].map(i => h("button", { type: "button", class: "msp" + (payer === i ? " on" : ""), onclick: () => { payer = i; drawP(); }, text: nm(i) })));
     drawP();
+    const cat = L.transfers && b0.category ? h("select", { "aria-label": "Category" }, CATS.map(c => h("option", { text: c, selected: c === b0.category }))) : null;
     const err = h("p", { class: "unc", hidden: true }); const show = t => { err.textContent = t; err.hidden = !t; };
     const go = h("button", { class: "btn big", type: "submit", text: "Save" });
     const items = h("div", { class: "msedit" });
@@ -334,12 +350,12 @@
     }
     inn.append(h("form", { onsubmit: async e => {
       e.preventDefault(); go.disabled = true; show("");
-      const body = { api: "edit", id: bill.id }; if (name.value.trim() !== bill.merchant) body.merchant = name.value.trim(); if (payer !== bill.payer) body.payer = payer;
+      const body = { api: "edit", id: bill.id }; if (name.value.trim() !== bill.merchant) body.merchant = name.value.trim(); if (payer !== bill.payer) body.payer = payer; if (cat && cat.value !== bill.category) body.category = cat.value;
       const t = num(tot.value); if (admin && t !== bill.total) body.total = t;
       if (Object.keys(body).length === 2) { go.disabled = false; f.hidden = true; return; }
       const j = await api(body); go.disabled = false;
       if (j.ok) { done(j.result); f.hidden = true; } else if (!onAuth(j)) show(j.net ? "No connection. Nothing saved." : j.error);
-    } }, h("h3", { text: "Edit bill" }), h("label", null, "Name", name), pay, admin ? h("label", null, "Total on receipt (Rp)", tot) : null, err, go,
+    } }, h("h3", { text: "Edit bill" }), h("label", null, "Name", name), cat ? h("label", null, "Category", cat) : null, pay, admin ? h("label", null, "Total on receipt (Rp)", tot) : null, err, go,
       admin ? items : null, h("button", { class: "btn", type: "button", onclick: () => f.hidden = true, text: "Close" })));
     if (admin) drawItems();
     f.hidden = false;
@@ -368,7 +384,7 @@
     const job = jobId();
     const name = h("input", { type: "text", maxlength: "60", "aria-label": "Name", placeholder: "Parkir, bensin, tiket…" });
     const amt = money(h("input", { type: "text", inputmode: "numeric", "aria-label": "Amount", placeholder: "30.000" }));
-    const cat = h("select", { "aria-label": "Category" }, ["Food", "Transport", "Hotel + Villa", "Flights", "Activities", "Others"].map(c => h("option", { text: c })));
+    const cat = h("select", { "aria-label": "Category" }, CATS.map(c => h("option", { text: c })));
     let payer = auth.me; const who = new Set([0, 1, 2]);
     const pay = h("div", { class: "msfor" }); const shr = h("div", { class: "msfor" });
     const drawP = () => { pay.replaceChildren(h("span", { text: "Paid by" }), ...[0, 1, 2].map(i => h("button", { type: "button", class: "msp" + (payer === i ? " on" : ""), onclick: () => { payer = i; drawP(); }, text: nm(i) }))); shr.replaceChildren(h("span", { text: "Shared by" }), ...[0, 1, 2].map(i => h("button", { type: "button", class: "msp" + (who.has(i) ? " on" : ""), "aria-pressed": who.has(i) ? "true" : "false", onclick: () => { who.has(i) ? who.delete(i) : who.add(i); drawP(); }, text: nm(i) }))); };
