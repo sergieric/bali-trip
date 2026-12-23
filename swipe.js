@@ -18,7 +18,7 @@
     d = null; if (e.touches.length !== 1) return;
     const w = win(e.target), n = w && w.querySelector(".in");
     if (!n || !n.contains(e.target) || n.scrollTop > 0 || e.target.closest("input:not([type=checkbox]),select,textarea")) return;
-    const t = e.touches[0]; d = { w, n, x: t.clientX, y: t.clientY, at: Date.now(), dy: 0, on: false };
+    const t = e.touches[0]; d = { w, n, x: t.clientX, y: t.clientY, at: Date.now(), dy: 0, on: false, py: t.clientY, pt: e.timeStamp, v: 0 };
   }, { passive: true });
   document.addEventListener("touchmove", e => {
     if (!d) return;
@@ -30,10 +30,15 @@
       d.on = true; d.n.style.transition = "none";
     }
     if (e.cancelable) e.preventDefault();
+    // The first move has to be claimed at once, so a finger that dips a little and then swipes up lands here too.
+    // The browser will not take that gesture back, so scroll the window by hand, or it cannot be scrolled at all.
+    d.n.scrollTop = Math.max(0, -dy);
+    d.v = (d.py - t.clientY) / Math.max(1, e.timeStamp - d.pt); d.py = t.clientY; d.pt = e.timeStamp;
     d.dy = Math.max(0, dy); d.n.style.transform = "translateY(" + (canClose(d.w) ? d.dy : d.dy / 5) + "px)";
   }, { passive: false });
   function end(e) {
     const g = d; d = null; if (!g || !g.on) return;
+    if (g.n.scrollTop > 0 && g.v > 0.3 && e.type === "touchend") g.n.scrollBy({ top: g.v * 250, behavior: "smooth" }); // keep gliding, as a normal flick does
     const fast = g.dy > 40 && g.dy / Math.max(1, Date.now() - g.at) > 0.5;
     if (e.type === "touchcancel" || !canClose(g.w) || !(fast || g.dy > Math.min(140, g.n.offsetHeight * 0.35 || 140))) return back(g.w, g.n);
     const id = g.w.id;

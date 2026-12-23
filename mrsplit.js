@@ -5,7 +5,7 @@
   const URL_ = (window.BALI_BACKEND_URL || "").trim();
   const LIVE = !!URL_;
   const mock = !LIVE && window.MSMock && window.BALI && BALI.msDemo ? MSMock(BALI.msDemo) : null;
-  const K = { auth: "bali.ms.auth", list: "bali.ms.list", pend: "bali.ms.pending" };
+  const K = { auth: "bali.ms.auth", list: "bali.ms.list", pend: "bali.ms.pending", nosug: "bali.ms.nosug" };
   const ls = { get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } }, del(k) { try { localStorage.removeItem(k); } catch (e) {} } };
   const rp = n => "Rp" + Math.round(n || 0).toLocaleString("id-ID");
   const num = v => +String(v).replace(/[^\d-]/g, "") || 0;
@@ -214,7 +214,7 @@
     f.hidden = false;
   }
   function askAccount() { // the sign-in screen asks first (boot.js); this is for phones that signed in before that
-    if (!LIVE || !auth || !L || L.account !== null || ls.get("bali.ms.asked") || document.querySelector("#sheet:not([hidden]),#info:not([hidden]),#gal:not([hidden]),#edit:not([hidden]),#msb:not([hidden]),#msf:not([hidden]),#mscat:not([hidden]),#msask:not([hidden])")) return;
+    if (!LIVE || !auth || !L || L.account !== null || ls.get("bali.ms.asked") || document.querySelector("#sheet:not([hidden]),#pick:not([hidden]),#recap:not([hidden]),#info:not([hidden]),#gal:not([hidden]),#edit:not([hidden]),#msb:not([hidden]),#msf:not([hidden]),#mscat:not([hidden]),#msask:not([hidden])")) return;
     ls.set("bali.ms.asked", 1); openAccount(true);
   }
 
@@ -249,12 +249,24 @@
     if (bill.subtotal && Math.abs(bill.subtotal - c.base) > 1) inn.append(h("p", { class: "unc", text: "Item prices add up to " + rp(c.base) + ", the receipt says " + rp(bill.subtotal) + ". Check the photo." }));
     if (admin || !LIVE) inn.append(h("div", { class: "msfor" }, h("span", { text: "Tick for" }), [0, 1, 2].map(i => h("button", { class: "msp" + (who === i ? " on" : ""), onclick: () => { tickFor = i; drawBill(); }, text: nm(i) }))));
     inn.append(h("p", { class: "msnote", text: "Tap your items. Two people on one item split it equally." }));
+    // filled in from the food pre-order: shown here only, nothing is sent until Save or a tap
+    const sug = !bill.calc.final && window.APP && APP.suggest ? APP.suggest(bill) : null, no = new Set(ls.get(K.nosug) || []);
+    const hint = (ii, ui) => { const u = bill.items[ii].units[ui]; return !sug || u.all ? [] : (sug.by[ii + "." + ui] || []).filter(p => !u.who.includes(p) && !no.has([bill.id, ii, ui, p].join("."))); };
+    const todo = [];
+    bill.items.forEach((it, ii) => it.units.forEach((u, ui) => { if (hint(ii, ui).includes(who)) todo.push({ api: "tick", id: bill.id, item: ii, unit: ui, name: it.name, on: true, ...(who !== me ? { person: who } : {}) }); }));
+    if (sug && (sug.hit || sug.missing.length)) inn.append(h("div", { class: "mssug" },
+      h("p", { text: "Matched to the food pre-order at " + sug.name + ". Suggestions are not saved until you tap Save. Tap a suggested item to remove it." }),
+      todo.length ? h("button", { class: "btn big", onclick: () => todo.forEach(sendTick), text: (who === me ? "Save my picks" : "Save picks for " + nm(who)) + " (" + todo.length + ")" }) : null,
+      sug.missing.length ? h("p", { class: "unc", text: "Pre-ordered but not on this receipt: " + sug.missing.map(x => x.n + " ×" + x.q).join(", ") }) : null));
     bill.items.forEach((it, ii) => {
       const row = h("div", { class: "msit" }, h("div", { class: "msith" }, h("b", { text: it.name + (it.qty > 1 ? " ×" + it.qty : "") }), h("span", { text: it.price > 0 ? rp(it.price) : rp(it.price) + " (discount)" })));
+      if (sug && sug.hit && sug.unknown[ii]) row.append(h("em", { class: "msnopre", text: "Not in the pre-order" }));
       if (it.price > 0) row.append(h("div", { class: "msus" }, it.units.map((u, ui) => {
-        const mine = u.who.includes(who), label = u.all ? "All 3" : u.who.length ? u.who.map(nm).join(" + ") : "Not picked";
+        const mine = u.who.includes(who), s = hint(ii, ui), asked = s.includes(who);
+        const label = (u.all ? "All 3" : u.who.length ? u.who.map(nm).join(" + ") : s.length ? "" : "Not picked") + (s.length ? (u.who.length ? " · " : "") + "Suggested: " + s.map(nm).join(" + ") : "");
+        const forget = () => ls.set(K.nosug, [...no, [bill.id, ii, ui, who].join(".")].slice(-300));
         return h("div", { class: "msu" },
-          h("button", { class: "mst" + (mine ? " on" : "") + (u.all ? " all" : "") + (!u.all && !u.who.length ? " open" : ""), disabled: u.all ? true : null, "aria-pressed": mine ? "true" : "false", onclick: () => sendTick({ api: "tick", id: bill.id, item: ii, unit: ui, name: it.name, on: !mine, ...(who !== me ? { person: who } : {}) }) },
+          h("button", { class: "mst" + (mine ? " on" : "") + (u.all ? " all" : "") + (asked ? " sug" : !u.all && !u.who.length ? " open" : ""), disabled: u.all ? true : null, "aria-pressed": mine ? "true" : "false", onclick: () => { if (asked) { forget(); return drawBill(); } if (mine) forget(); sendTick({ api: "tick", id: bill.id, item: ii, unit: ui, name: it.name, on: !mine, ...(who !== me ? { person: who } : {}) }); } },
             it.units.length > 1 ? (ui + 1) + ". " : "", label),
           h("button", { class: "ms3" + (u.all ? " on" : ""), "aria-pressed": u.all ? "true" : "false", onclick: () => sendTick({ api: "splitAll", id: bill.id, item: ii, unit: ui, name: it.name, on: !u.all }), text: "Split by 3" }));
       })));

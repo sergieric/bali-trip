@@ -32,7 +32,7 @@ function lookup(a, b) {
 }
 
 function leg(a, b, car) {
-  if (!a || !b || a === b) return null;
+  if (!a || !b || a === b || !D.places[a] || !D.places[b]) return null; // a stop can name a place this phone does not have
   const straight = hav(a, b);
   if (straight < (car === "bus" ? 1.2 : 1.0)) {
     const w = Math.ceil(straight * 1.3 / 4.2 * 60);
@@ -53,7 +53,7 @@ function compute(day, order) {
   for (const it of items) {
     const r = { it, leg: null, wait: 0, late: 0 };
     let arr = cur;
-    if (it.p && it.p !== place) { r.leg = leg(place, it.p, day.car); arr = cur + r.leg.plan; }
+    if (it.p && it.p !== place) { r.leg = leg(place, it.p, day.car); if (r.leg) arr = cur + r.leg.plan; }
     if (it.fix) {
       const f = toM(it.fix);
       if (arr < f) { r.wait = f - arr; arr = f; }
@@ -116,6 +116,57 @@ function pbList(day, items, it, wd) {
   return Object.keys(PB.pool).filter(p => !PB.pool[p].nf && D.places[p] && !used.includes(p) && hav(it.p, p) < 12).sort((a, b) => hav(it.p, a) - hav(it.p, b)).slice(0, 8)
     .map(p => make(pick(p, Object.assign({ d: Math.max(45, Math.min(it.d || 60, PB.pool[p].d)) }, it.fix ? { fix: it.fix } : {})))).filter(x => x.ok && Math.abs(x.r.start - now.start) < 150).slice(0, 2);
 }
+// ----- stable ids: restaurant option k, dish id, else a name slug, so votes and orders survive a re-ordered list -----
+const slug = s => String(s == null ? "" : s).normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "x";
+const optId = o => String(o.k || slug(o.name));
+
+// ----- pre-order to receipt: loose name matching. Only ever a suggestion. -----
+const GENERIC = /^(warung|warong|waroeng|resto|restaurant|restoran|rumah|makan|rm|kedai|cafe|kafe|the|bali|and|dan|di|at|pt|cv)$/;
+const words = s => slug(s).split("-").filter(w => w && !/^\d+x?$|^x\d+$/.test(w));
+const same = (a, b) => a === b || Math.min(a.length, b.length) >= 3 && (a.startsWith(b) || b.startsWith(a));
+function likeness(a, b) { // two word lists, 0 to 1
+  if (!a.length || !b.length) return 0;
+  if (a.join("") === b.join("")) return 1;
+  const left = b.slice(); let m = 0;
+  a.forEach(w => { const k = left.findIndex(x => same(w, x)); if (k >= 0) { left.splice(k, 1); m++; } });
+  const d = 2 * m / (a.length + b.length);
+  return m === Math.min(a.length, b.length) && m >= 2 ? Math.max(d, 0.75) : d;
+}
+function samePlace(a, b) {
+  const clean = s => { const w = words(s), c = w.filter(x => !GENERIC.test(x)); return c.length ? c : w; };
+  const x = clean(a), y = clean(b), p = x.join(""), q = y.join("");
+  return !!p && !!q && (Math.min(p.length, q.length) >= 4 && (p.includes(q) || q.includes(p)) || likeness(x, y) >= 0.65);
+}
+// items: the receipt's [{name, price, units: [{who, all}]}]; dishes: [{n, q: [a, b, c]}] as ordered.
+// by["item.unit"] = accounts suggested for that unit, unknown[item] = not in the pre-order, missing = ordered but not on the receipt
+function suggestPicks(items, dishes) {
+  const by = {}, unknown = [], lines = dishes.map(() => []), D2 = dishes.map(d => words(d.n));
+  items.forEach((it, ii) => {
+    if (!(it.price > 0)) return;
+    const w = words(it.name); let best = -1, score = 0.7;
+    D2.forEach((d, k) => { const v = likeness(d, w); if (v > score || v === score && best < 0) { best = k; score = v; } });
+    if (best < 0) unknown[ii] = true; else lines[best].push({ ii, it, score });
+  });
+  const missing = [];
+  dishes.forEach((d, k) => {
+    const units = [];
+    lines[k].sort((a, b) => b.score - a.score || a.ii - b.ii).forEach(l => l.it.units.forEach((u, ui) => units.push({ u, key: l.ii + "." + ui })));
+    if (!units.length) { if (d.q.some(n => n > 0)) missing.push({ n: d.n, q: d.q.reduce((a, n) => a + n, 0) }); return; }
+    const need = d.q.map((n, p) => n - units.filter(x => x.u.all || x.u.who.includes(p)).length);
+    const put = (x, p) => { (by[x.key] = by[x.key] || []).push(p); need[p]--; };
+    for (let more = true; more;) { // one each in turn, so a short receipt does not give everything to the first person
+      more = false;
+      need.forEach((n, p) => {
+        if (n <= 0) return;
+        const x = units.find(y => !y.u.all && !y.u.who.length && !by[y.key])
+          || units.find(y => !y.u.all && (by[y.key] || y.u.who.length) && !(by[y.key] || []).includes(p) && !y.u.who.includes(p) && y.u.who.every(i => d.q[i] > 0)); // fewer on the bill than ordered: shared
+        if (x) { put(x, p); more = true; }
+      });
+    }
+  });
+  return { by, unknown, missing };
+}
+
 // highest chance of rain (%) in the hours of a stop, from the hourly forecast; null when there is none
 function rainAt(H, di, from, to) {
   if (!H) return null; let m = null, at = 0;
@@ -123,7 +174,7 @@ function rainAt(H, di, from, to) {
   return m === null ? null : { p: m, h: at };
 }
 
-if (typeof module !== "undefined") { module.exports = { compute, leg, fmt, toM, fare, dayFare, rpk, pbPut, pbBack, pbList, rainAt }; }
+if (typeof module !== "undefined") { module.exports = { compute, leg, fmt, toM, fare, dayFare, rpk, pbPut, pbBack, pbList, rainAt, slug, optId, samePlace, suggestPicks }; }
 
 if (typeof document !== "undefined") {
   const $ = s => document.querySelector(s);
@@ -163,6 +214,7 @@ if (typeof document !== "undefined") {
     fog: "M4 14.9A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.24M16 17H7M17 21H9",
     rain: "M4 14.9A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.24M16 14v6M8 14v6M12 16v6",
     storm: "M6 16.33A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 .5 8.97M13 12l-3 5h4l-3 5",
+    photo: "M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3zM12 10a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
     wash: "M5 2h14a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm7 6a5 5 0 1 0 0 10 5 5 0 0 0 0-10zm0 10a2.5 2.5 0 0 0 0-5 2.5 2.5 0 0 1 0-5M7 5.5h.01M10 5.5h.01",
     vote: "M9 12l2 2 4-4M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"
   };
@@ -195,7 +247,8 @@ if (typeof document !== "undefined") {
   }
   const isChanged = day => !!(store.get("items." + day.id) || store.get("order." + day.id));
   const grpOf = day => day.groups ? (store.get("grp." + day.id) || day.groups[0].id) : null;
-  const viewItems = day => { const g = grpOf(day), L = getItems(day); return g ? L.filter(i => !i.g || i.g === g) : L; };
+  const viewItems = day => { const g = grpOf(day), L = getItems(day); return (g ? L.filter(i => !i.g || i.g === g) : L).map(chosen); };
+  const stopById = id => viewItems(D.days[dayIx]).find(x => x.id === id);
   const calc = day => compute(Object.assign({}, day, { items: viewItems(day) }), null);
 
   const doneSet = day => new Set(store.get("done." + day.id) || []);
@@ -267,8 +320,9 @@ if (typeof document !== "undefined") {
     }
     return best;
   }
+  const mine = k => k + "_" + authInfo().me;
   function syncCustomPlaces() {
-    const custom = store.get("items.places") || {};
+    const custom = Object.assign({}, ...["", "_0", "_1", "_2"].map(s => store.get("items.places" + s) || {}));
     for (const k in custom) {
       const v = custom[k];
       if (Array.isArray(v) && v.length >= 3 && typeof v[1] === "number" && typeof v[2] === "number") {
@@ -277,6 +331,23 @@ if (typeof document !== "undefined") {
     }
   }
   syncCustomPlaces();
+
+  // ----- food stops with more than one restaurant: the vote picks the place -----
+  const optsOf = it => (it && it.sug && D.sug && D.sug[it.sug]) || [];
+  const choices = it => it && it.t === "food" && optsOf(it).length >= 2 ? optsOf(it) : null;
+  const synthKey = (sug, o) => "o_" + slug(sug) + "_" + slug(optId(o));
+  function placeOf(sug, o) { // the option's own place, else its coordinates
+    if (o.p && D.places[o.p]) return o.p;
+    return D.places[synthKey(sug, o)] ? synthKey(sug, o) : null;
+  }
+  Object.entries(D.sug || {}).forEach(([sug, L]) => (L || []).forEach(o => {
+    if (!(o.p && D.places[o.p]) && typeof o.lat === "number" && typeof o.lng === "number") D.places[synthKey(sug, o)] = [o.name, o.lat, o.lng, nearestReg(o.lat, o.lng), 1];
+  }));
+  const winner = it => { const v = choices(it) && voteStats(it.sug).lead; return v ? v.x : null; }; // most votes; a tie goes to the first option
+  function chosen(it) {
+    const o = winner(it), p = o && placeOf(it.sug, o);
+    return p ? Object.assign({}, it, { p, rest: o.name }) : it;
+  }
 
   // ----- Trip Info: Recommended Pickup & Delivery Laundry by Area -----
   const LAUNDRY = [
@@ -321,22 +392,32 @@ if (typeof document !== "undefined") {
   // Each account writes only to its own shared keys (items.ord_0..2, items.vot_0..2) so 3 phones never overwrite each other!
   // Custom added menu items live in items.madd.
   const stopKey = (day, it) => day.id + "." + it.id;
+  // orders are kept per restaurant where there is a choice
+  const orderKey = (day, it) => { const o = winner(it); return stopKey(day, it) + (o ? "@" + optId(o) : ""); };
   const hasFoodMenu = it => !!(it && (it.t === "food" || (it.p && D.menus && D.menus[it.p])));
-  const hasRestoPicks = it => !!(it && it.sug && D.sug && (D.sug[it.sug] || []).length);
+  const hasRestoPicks = it => !!optsOf(it).length;
+  const menuOf = it => (choices(it) && winner(it) ? D.menus && D.menus[winner(it).p] : it.p && D.menus && D.menus[it.p]) || null;
+  const extraItems = sk => ["", "_0", "_1", "_2"].flatMap(s => (store.get("items.madd" + s) || {})[sk] || []);
 
   function menuCatalog(sk, it) {
-    const m = (it.p && D.menus && D.menus[it.p]) || {};
+    const m = menuOf(it) || {};
     const pickSet = new Set(((m.picks || []).map(x => x.n)));
     const kidName = m.kidPick && m.kidPick.n;
     const tagOf = n => n === kidName ? "Kids" : pickSet.has(n) ? "My pick" : "";
-    const foods = [], drinks = [];
-    (m.food || []).forEach((x, i) => foods.push({ id: "f" + i, kind: "food", n: x.n, p: x.p, d: x.d || "", tag: tagOf(x.n) }));
-    (m.snack || []).forEach((x, i) => foods.push({ id: "s" + i, kind: "food", n: x.n, p: x.p, d: x.d || "", tag: tagOf(x.n) }));
-    (m.drink || []).forEach((x, i) => drinks.push({ id: "d" + i, kind: "drink", n: x.n, p: x.p, d: x.d || "", tag: tagOf(x.n) }));
-    const custom = ((store.get("items.madd") || {})[sk]) || [];
-    custom.forEach(c => {
-      if (!c || !c.id || !c.n) return;
-      const row = { id: c.id, kind: c.k === "drink" ? "drink" : "food", n: c.n, p: null, d: "", tag: "" };
+    const foods = [], drinks = [], used = new Set();
+    const add = (to, kind) => x => {
+      const base = String(x.id || slug(x.n)); let id = base;
+      for (let k = 2; used.has(id); k++) id = base + "-" + k;
+      used.add(id);
+      to.push({ id, alt: x.id ? slug(x.n) : "", kind, n: x.n, p: x.p, d: x.d || "", ph: x.ph && x.ph.f ? x.ph : null, tag: tagOf(x.n) });
+    };
+    (m.food || []).forEach(add(foods, "food"));
+    (m.snack || []).forEach(add(foods, "food"));
+    (m.drink || []).forEach(add(drinks, "drink"));
+    extraItems(sk).forEach(c => {
+      if (!c || !c.id || !c.n || used.has(c.id)) return;
+      used.add(c.id);
+      const row = { id: c.id, alt: "", kind: c.k === "drink" ? "drink" : "food", n: c.n, p: null, d: "", ph: null, tag: "" };
       if (row.kind === "drink") drinks.push(row); else foods.push(row);
     });
     return { foods, drinks, all: foods.concat(drinks), found: m.found !== false && (foods.length > 0 || drinks.length > 0) };
@@ -344,11 +425,15 @@ if (typeof document !== "undefined") {
 
   function orderStats(sk, it) {
     const A = authInfo(), cat = menuCatalog(sk, it);
-    const perAcc = [0, 1, 2].map(i => ((store.get("items.ord_" + i) || {})[sk]) || {});
+    const perAcc = [0, 1, 2].map(i => {
+      const raw = ((store.get("items.ord_" + i) || {})[sk]) || {}, out = {};
+      cat.all.forEach(m => { const n = Math.max(0, parseInt(raw[m.id] !== undefined ? raw[m.id] : raw[m.alt], 10) || 0); if (n) out[m.id] = n; });
+      return out;
+    });
     const foods = [], drinks = [];
     let foodN = 0, drinkN = 0, totalRp = 0;
     cat.all.forEach(item => {
-      const q = [0, 1, 2].map(i => Math.max(0, parseInt(perAcc[i][item.id], 10) || 0));
+      const q = [0, 1, 2].map(i => perAcc[i][item.id] || 0);
       const sum = q[0] + q[1] + q[2];
       if (sum > 0) {
         if (typeof item.p === "number") totalRp += sum * item.p;
@@ -361,24 +446,28 @@ if (typeof document !== "undefined") {
     return { A, cat, perAcc, foods, drinks, foodN, drinkN, totalN: foodN + drinkN, totalRp };
   }
 
-  function setDishQty(sk, dishId, delta) {
-    const { me } = authInfo(), key = "items.ord_" + me;
-    const all = Object.assign({}, store.get(key) || {});
-    const curStop = Object.assign({}, all[sk] || {});
-    const next = Math.max(0, Math.min(20, (parseInt(curStop[dishId], 10) || 0) + delta));
-    if (next > 0) curStop[dishId] = next; else delete curStop[dishId];
-    if (Object.keys(curStop).length) all[sk] = curStop; else delete all[sk];
+  // my own order for one restaurant; nothing here ever writes another account's key
+  function writeMyOrder(sk, order) {
+    const key = mine("items.ord"), all = Object.assign({}, store.get(key) || {});
+    if (order && Object.keys(order).length) all[sk] = order; else delete all[sk];
     if (Object.keys(all).length) store.set(key, all); else store.del(key);
+  }
+  const myOrder = sk => Object.assign({}, ((store.get(mine("items.ord")) || {})[sk]) || {});
+
+  function setDishQty(sk, dishId, delta, alt) {
+    const cur = myOrder(sk);
+    if (alt && cur[alt] !== undefined) { if (cur[dishId] === undefined) cur[dishId] = cur[alt]; delete cur[alt]; }
+    const next = Math.max(0, Math.min(20, (parseInt(cur[dishId], 10) || 0) + delta));
+    if (next > 0) cur[dishId] = next; else delete cur[dishId];
+    writeMyOrder(sk, cur);
   }
 
   function addCustomMenuItem(sk, kind, name) {
     const clean = String(name || "").trim().slice(0, 70); if (!clean) return;
-    const id = "c" + Date.now().toString(36);
-    const all = Object.assign({}, store.get("items.madd") || {});
-    const list = (all[sk] || []).slice(0, 40);
-    list.push({ id, k: kind === "drink" ? "drink" : "food", n: clean });
-    all[sk] = list;
-    store.set("items.madd", all);
+    const id = "c" + Date.now().toString(36) + authInfo().me;
+    const key = mine("items.madd"), all = Object.assign({}, store.get(key) || {});
+    all[sk] = (all[sk] || []).slice(-40).concat({ id, k: kind === "drink" ? "drink" : "food", n: clean });
+    store.set(key, all);
     setDishQty(sk, id, 1);
   }
 
@@ -386,8 +475,8 @@ if (typeof document !== "undefined") {
     const A = authInfo(), L = (D.sug && D.sug[sugKey]) || [];
     const perAcc = [0, 1, 2].map(i => ((store.get("items.vot_" + i) || {})[sugKey]) || []);
     const rows = L.map((x, idx) => {
-      const voters = [0, 1, 2].filter(i => Array.isArray(perAcc[i]) && perAcc[i].includes(idx));
-      return { x, idx, voters, n: voters.length, my: voters.includes(A.me) };
+      const id = optId(x), voters = [0, 1, 2].filter(i => Array.isArray(perAcc[i]) && (perAcc[i].includes(id) || perAcc[i].includes(slug(x.name))));
+      return { x, id, idx, voters, n: voters.length, my: voters.includes(A.me) };
     });
     const maxN = Math.max(0, ...rows.map(r => r.n));
     const totalVotes = rows.reduce((a, r) => a + r.n, 0);
@@ -395,14 +484,33 @@ if (typeof document !== "undefined") {
     return { A, rows, maxN, totalVotes, lead };
   }
 
-  function togglePickVote(sugKey, idx) {
-    const { me } = authInfo(), key = "items.vot_" + me;
+  function togglePickVote(sugKey, id) {
+    const key = mine("items.vot"), row = voteStats(sugKey).rows.find(r => r.id === id); if (!row) return;
     const all = Object.assign({}, store.get(key) || {});
-    const cur = Array.isArray(all[sugKey]) ? all[sugKey].slice() : [];
-    const p = cur.indexOf(idx);
-    if (p >= 0) cur.splice(p, 1); else cur.push(idx);
+    const cur = (Array.isArray(all[sugKey]) ? all[sugKey] : []).filter(v => v !== id && v !== slug(row.x.name));
+    if (!row.my) cur.push(id);
     if (cur.length) all[sugKey] = cur; else delete all[sugKey];
     if (Object.keys(all).length) store.set(key, all); else store.del(key);
+  }
+
+  // the pre-order behind a scanned receipt: same date, same restaurant name
+  function suggestFor(bill) {
+    const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(bill.date || ""); if (!m || !bill.items) return null;
+    const day = D.days[Math.round((Date.UTC(+m[3], m[2] - 1, +m[1]) - DAY0) / 864e5)]; if (!day) return null;
+    let best = null;
+    getItems(day).forEach(raw => {
+      const tries = choices(raw) ? choices(raw).map(o => ({ sk: stopKey(day, raw) + "@" + optId(o), names: [o.name, ((D.menus || {})[o.p] || {}).name], it: { id: raw.id, t: raw.t, p: o.p } }))
+        : hasFoodMenu(raw) ? [{ sk: stopKey(day, raw), names: [((D.menus || {})[raw.p] || {}).name, (D.places[raw.p] || [])[0], raw.title], it: raw }] : [];
+      tries.forEach(c => {
+        const name = c.names.find(n => n && samePlace(n, bill.merchant)); if (!name) return;
+        const it = c.it, menuIt = choices(raw) ? { id: it.id, p: it.p } : it; // the option's own menu, whatever leads the vote now
+        const os = orderStats(c.sk, menuIt), dishes = os.foods.concat(os.drinks).map(e => ({ n: e.item.n, q: e.q }));
+        if (!dishes.length) return;
+        const res = suggestPicks(bill.items, dishes), hit = bill.items.filter((x, i) => x.price > 0 && !res.unknown[i]).length;
+        if (!best || hit > best.hit) best = Object.assign({ name, hit }, res);
+      });
+    });
+    return best;
   }
 
   function renderTrip() {
@@ -441,6 +549,7 @@ if (typeof document !== "undefined") {
     }
     $("#list").className = g ? "grp-" + g : "";
     $("#list").innerHTML = c.rows.map(r => card(r, done, day)).join("");
+    fillPics($("#list"));
     document.querySelectorAll("#list .pbw").forEach(w => { w.scrollLeft = pbAt[day.id + "." + w.dataset.pbw] || 0; }); // a refresh keeps the card that is showing
     $("#foot").innerHTML = `<button id="add" class="btn add">${I("plus")}Add stop</button>
       <p>Ends around <b>${fmt(c.end)}</b>${c.over ? `<br>HiAce overtime about ${dur(r5(c.over))}, about Rp${Math.ceil(c.over / 30) * (D.otRate || 0)}k` : ""}</p>
@@ -466,7 +575,7 @@ if (typeof document !== "undefined") {
   }
   const pbW = id => document.querySelector(`#list [data-pbw="${id}"]`);
   function pbGo(w, i) { const c = w.querySelectorAll(".pbc")[i]; if (c) w.scrollTo({ left: c.offsetLeft - w.querySelector(".item").offsetLeft, behavior: "smooth" }); }
-  function openPb(id) { const w0 = pbW(id); if (!w0) { pbOpen[D.days[dayIx].id + "." + id] = 1; renderDay(); } const w = pbW(id); if (!w) return; w.scrollIntoView({ block: "nearest" }); requestAnimationFrame(() => pbGo(w, 0)); }
+  function openPb(id) { const w0 = pbW(id); if (!w0 || !w0.querySelector(".pbc")) { pbOpen[D.days[dayIx].id + "." + id] = 1; renderDay(); } const w = pbW(id); if (!w) return; w.scrollIntoView({ block: "nearest" }); requestAnimationFrame(() => pbGo(w, 0)); }
   function closePb(id) {
     const k = D.days[dayIx].id + "." + id, w = pbW(id); delete pbAt[k];
     if (w) w.scrollTo({ left: 0, behavior: "smooth" });
@@ -495,6 +604,21 @@ if (typeof document !== "undefined") {
     F("info").hidden = false;
   }
 
+  // the restaurant options, swiped sideways like the Plan B cards
+  const credit = o => o.by ? `<span class="c by">${I("user")}Request by ${esc(o.by)}</span>` : "";
+  const photoOf = o => o.p && D.gal && D.gal[o.p] && D.gal[o.p][0];
+  const picImg = (g, alt) => g[3] ? `<img data-pic="${esc(g[0])}" alt="${esc(alt)}" hidden>` : `<img src="img/${esc(g[0])}.jpg" alt="${esc(alt)}" loading="lazy">`;
+  const fillPics = box => box.querySelectorAll("img[data-pic]").forEach(im => window.TRIP && TRIP.pic(im.dataset.pic).then(u => { if (u) { im.src = u; im.hidden = false; } }));
+  function optionCards(it, L) {
+    const vs = voteStats(it.sug);
+    return vs.rows.map((v, i) => { const o = v.x, g = photoOf(o), lead = vs.lead && vs.lead.id === v.id;
+      return `<div class="opc${lead ? " lead" : ""}" data-opt="${esc(v.id)}"><div class="pbk">Pilihan ${i + 1} dari ${L.length}${lead ? `<span class="ptag">Unggul</span>` : ""}</div>
+        ${g ? `<button type="button" class="opp" data-oph="${esc(o.p)}" aria-label="Foto ${esc(o.name)}">${picImg(g, o.name)}</button>` : ""}
+        <b>${esc(o.name)}</b><span class="pbm">${esc([o.price, o.area].filter(Boolean).join(" · "))}</span>
+        <span class="pbw1">${esc(o.why || "")}</span>${credit(o)}
+        <div class="pba"><button type="button" class="vbtn${v.my ? " on" : ""}" data-vpick="${esc(v.id)}" data-id="${esc(it.id)}">${v.my ? "✓ Vote" : "+ Vote"} · <i>${v.n}</i></button><a href="${mapsAt(o.lat, o.lng)}" target="_blank" rel="noopener">Maps</a></div></div>`; }).join("");
+  }
+
   function card(r, done, day) {
     const it = r.it, L = r.leg;
     let legHtml = r.wait >= 10 ? `<div class="leg">${I("clock")}<span>Free time ${dur(r.wait)}</span></div>` : "";
@@ -505,15 +629,15 @@ if (typeof document !== "undefined") {
     const f = fare(L); if (f) legHtml = legHtml.replace(/<\/div>$/, "") + `<small>Grab 1 mobil, sekitar ${rpk(f)}</small></div>`;
     const rain = it.out ? rainOf(r) : null, dw = it.out ? wxFor(it.p, dayIx) : null, wx = dw && rain ? { i: rain.p >= 50 ? "rain" : dw.i === "rain" || dw.i === "storm" ? "cloud" : dw.i, p: rain.p } : dw;
     const L2 = pbFor(it), key = day.id + "." + it.id, out = L2.length && (pbOpen[key] || rain && rain.p >= RAIN && !over(r) && !done.has(it.id));
-    const cat = it.snack ? "snack" : it.t, ok = done.has(it.id);
+    const cat = it.snack ? "snack" : it.t, ok = done.has(it.id), opts = choices(it), side = out || opts;
     const place = it.p && D.places[it.p] ? D.places[it.p][0] : "";
-    return `${legHtml}${out ? `<div class="pbw" data-pbw="${esc(it.id)}">` : ""}<div class="item ${it.t}${it.lock ? " locked" : ""}${r.late ? " late" : ""}${ok ? " done" : ""}${it.g ? " split" : ""}" data-id="${esc(it.id)}">
+    return `${legHtml}${side ? `<div class="pbw" data-pbw="${esc(it.id)}">` : ""}<div class="item ${it.t}${it.lock ? " locked" : ""}${r.late ? " late" : ""}${ok ? " done" : ""}${it.g ? " split" : ""}" data-id="${esc(it.id)}">
       <button class="dot" aria-label="${ok ? "Mark not done" : "Mark done"}" aria-pressed="${ok}">${I("check")}</button>
       <div class="tmc"><b>${fmt(r.start)}</b>${it.d ? `<span>${fmt(r.end)}</span>` : ""}</div>
       <div class="bd">
         <div class="tt"><b>${esc(it.title)}</b></div>
         ${place ? `<div class="sub">${esc(place)}</div>` : ""}
-        <div class="ch"><span class="c k-${cat}">${I(cat === "snack" ? "snack" : it.t)}${LABEL[cat]}</span>${it.kid ? `<span class="c">${I("kids")}Kids friendly</span>` : ""}${wx && !(out && rain && rain.p >= RAIN) ? `<span class="c">${I(wx.i)}${wx.p}%</span>` : ""}${it.d ? `<span class="c">${I("clock")}${dur(it.d)}</span>` : ""}${it.sug ? (() => { const vs = voteStats(it.sug); return `<span class="c sg">${(D.sug[it.sug] || []).length} picks${vs.totalVotes ? " · " + vs.totalVotes + " vote" : ""}</span>`; })() : ""}${hasFoodMenu(it) ? (() => { const os = orderStats(stopKey(day, it), it); return os.totalN ? `<span class="c sg">${os.totalN} ordered</span>` : ""; })() : ""}${it.by ? `<span class="c by">${I("user")}${esc(it.by)}</span>` : ""}${L2.length && !out ? `<button class="c pbl" data-pb="${esc(it.id)}">${I("rain")}Plan B</button>` : ""}${it.pb ? `<span class="c pbl">Plan B</span><button class="c pbu" data-pbu="${esc(it.id)}">Undo</button>` : ""}</div>
+        <div class="ch"><span class="c k-${cat}">${I(cat === "snack" ? "snack" : it.t)}${LABEL[cat]}</span>${it.kid ? `<span class="c">${I("kids")}Kids friendly</span>` : ""}${wx && !(out && rain && rain.p >= RAIN) ? `<span class="c">${I(wx.i)}${wx.p}%</span>` : ""}${it.d ? `<span class="c">${I("clock")}${dur(it.d)}</span>` : ""}${it.sug ? (() => { const vs = voteStats(it.sug); return `<span class="c sg">${optsOf(it).length} picks${vs.totalVotes ? " · " + vs.totalVotes + " vote" : ""}</span>`; })() : ""}${hasFoodMenu(it) ? (() => { const os = orderStats(orderKey(day, it), it); return os.totalN ? `<span class="c sg">${os.totalN} ordered</span>` : ""; })() : ""}${it.by ? `<span class="c by">${I("user")}${esc(it.by)}</span>` : ""}${L2.length && !out ? `<button class="c pbl" data-pb="${esc(it.id)}">${I("rain")}Plan B</button>` : ""}${it.pb ? `<span class="c pbl">Plan B</span><button class="c pbu" data-pbu="${esc(it.id)}">Undo</button>` : ""}</div>
         ${it.pb ? `<p class="nt">Ganti dari ${esc(it.pb.o.title)}</p>` : ""}
         ${out && rain && rain.p >= RAIN ? `<p class="nt rn">${I("rain")}Hujan ${rain.p}% sekitar jam ${fmt(rain.h * 60)}</p>` : ""}
         ${it.note ? `<p class="nt">${esc(it.note)}</p>` : ""}
@@ -521,7 +645,7 @@ if (typeof document !== "undefined") {
       </div>
       ${it.img ? `<button class="thb" data-g="${esc(it.id)}" aria-label="Photos of ${esc(it.title)}"><img class="th" src="img/${esc(it.img)}.jpg" alt="" loading="lazy">${galCount(it) > 1 ? `<span class="gc">${galCount(it)}</span>` : ""}</button>` : ""}
       <div class="side"><button class="pen" aria-label="Edit ${esc(it.title)}">${I("pencil")}</button>${it.lock ? "" : `<button class="grip" aria-label="Drag ${esc(it.title)}">${I("grip")}</button><div class="mv"><button class="up" aria-label="Move up">▲</button><button class="dn2" aria-label="Move down">▼</button></div>`}</div>
-    </div>${out ? pbCards(it, L2, rain) + "</div>" : ""}`;
+    </div>${opts ? optionCards(it, opts) : ""}${out ? pbCards(it, L2, rain) : ""}${side ? "</div>" : ""}`;
   }
 
 
@@ -534,8 +658,15 @@ if (typeof document !== "undefined") {
   const galCount = it => galList(it).length;
   let gal = null;
   function openGallery(id) {
-    const it = getItems(D.days[dayIx]).find(x => x.id === id); if (!it) return;
-    gal = { it, L: galList(it), k: 0 }; drawGallery(); F("gal").hidden = false;
+    const it = stopById(id); if (!it) return;
+    showPhotos(it, galList(it));
+  }
+  function showPhotos(it, L) { gal = { it, L, k: 0 }; drawGallery(); F("gal").hidden = false; }
+  function openDish(f) {
+    for (const m of Object.values(D.menus || {})) {
+      const d = [].concat(m.food || [], m.snack || [], m.drink || []).find(x => x.ph && x.ph.f === f);
+      if (d) return showPhotos({ title: d.n }, [[f, "", d.ph.c || "", 1, d.ph.u]]);
+    }
   }
   function closeGallery() { F("gal").hidden = true; gal = null; }
   function galStep(d) { if (!gal) return; gal.k = (gal.k + d + gal.L.length) % gal.L.length; drawGallery(); }
@@ -543,7 +674,7 @@ if (typeof document !== "undefined") {
     const g = gal.L[gal.k], ex = D.galNote && D.galNote[gal.it.img];
     F("gal").querySelector(".in").innerHTML = `<div class="gh"><b>${esc(gal.it.title)}</b><button class="gx btn" aria-label="Close">${I("x")}</button></div>
       <div class="gi">${g.post ? `<a class="gpost" href="${esc(g.post.url)}" target="_blank" rel="noopener"><b>${esc(g.post.platform || "Post")}</b><span>${esc(g.post.what || gal.it.title)}</span><small>${esc([g.post.account, g.post.date].filter(Boolean).join(" · "))}</small><em>Open post</em></a>` : g[3] ? `<img data-pic="${esc(g[0])}" alt="${esc(g[1] || gal.it.title)}" hidden><span class="gwait">Loading photo…</span>` : `<img src="img/${esc(g[0])}.jpg" alt="${esc(g[1] || gal.it.title)}">`}${gal.L.length > 1 ? `<button class="gp" aria-label="Previous">${I("left")}</button><button class="gn" aria-label="Next">${I("right")}</button>` : ""}</div>
-      <p class="gcap">${g[1] ? esc(g[1]) : ""}${g[2] ? `<span>${esc(g[2])}</span>` : ""}</p>
+      <p class="gcap">${g[1] ? esc(g[1]) : ""}${g[2] ? `<span>${esc(g[2])}</span>` : ""}${/^https:\/\//.test(g[4] || "") ? `<span><a href="${esc(g[4])}" target="_blank" rel="noopener">Sumber foto</a></span>` : ""}</p>
       ${gal.L.length > 1 ? `<div class="gd">${gal.L.map((_, i) => `<i class="${i === gal.k ? "on" : ""}"></i>`).join("")}</div>` : ""}
       ${ex ? `<p class="gnote">${esc(ex)}</p>` : ""}
       `;
@@ -570,12 +701,12 @@ if (typeof document !== "undefined") {
   function sugHtml(key) {
     const L = (D.sug || {})[key]; if (!L || !L.length) return "";
     return `<h4>Picks</h4>${L.map((x, i) => `<div class="pick"><div class="pk-h"><b>${i + 1}. ${esc(x.name)}</b><a href="${mapsAt(x.lat, x.lng)}" target="_blank" rel="noopener">Maps</a></div>
-      <p>${esc(x.why || "")}</p><div class="pk-m">${x.area ? `<span>${esc(x.area)}</span>` : ""}${x.price ? `<span>${esc(x.price)}</span>` : ""}${x.hours ? `<span>${esc(x.hours)}</span>` : ""}</div></div>`).join("")}`;
+      <p>${esc(x.why || "")}</p>${credit(x)}<div class="pk-m">${x.area ? `<span>${esc(x.area)}</span>` : ""}${x.price ? `<span>${esc(x.price)}</span>` : ""}${x.hours ? `<span>${esc(x.hours)}</span>` : ""}</div></div>`).join("")}`;
   }
   function menuHtml(it) {
-    const m = D.menus && D.menus[it.p]; if (!m) return "";
+    const m = menuOf(it); if (!m) return "";
     const y = yr((m.sources || [])[0]);
-    const sec = (n, L) => L && L.length ? `<details class="mn"${n === "Food" ? " open" : ""}><summary>${n} <i>${L.length}</i></summary>${L.map(x => `<div class="mi"><span>${esc(x.n)}</span><b>${x.p == null ? "-" : rp(x.p)}</b></div>`).join("")}</details>` : "";
+    const sec = (n, L) => L && L.length ? `<details class="mn"${n === "Food" ? " open" : ""}><summary>${n} <i>${L.length}</i></summary>${L.map(x => { const ph = x.ph && x.ph.f; return `<div class="mi"${ph ? ` data-dph="${esc(x.ph.f)}" role="button" tabindex="0"` : ""}><span>${esc(x.n)}${ph ? " " + I("photo", "dph") : ""}</span><b>${x.p == null ? "-" : rp(x.p)}</b></div>`; }).join("")}</details>` : "";
     return `<h4>Menu${y ? ` <i class="yr">- ${y}</i>` : ""}</h4>
       ${m.found === false ? `<p>Menu with prices not found yet.</p>` : ""}
       ${sec("Food", m.food)}${sec("Snacks", m.snack)}${sec("Drinks", m.drink)}
@@ -598,7 +729,7 @@ if (typeof document !== "undefined") {
     const hr = rainOf(r), w = it.p ? wxFor(it.p, dayIx) : null, tp = Q && D.temp && D.temp[Q[3]] && D.temp[Q[3]][dayIx];
     const dk = it.dk || it.p;
     infoId = id;
-    const sk = stopKey(day, it);
+    const sk = orderKey(day, it);
     let topFoodBtns = "";
     if (hasRestoPicks(it)) {
       const vs = voteStats(it.sug);
@@ -607,7 +738,7 @@ if (typeof document !== "undefined") {
     }
     if (hasFoodMenu(it)) {
       const os = orderStats(sk, it);
-      const sub = os.totalN ? `${os.foodN} makanan · ${os.drinkN} minuman dipilih` : "Pilih menu dulu dari HP sebelum sampai";
+      const sub = choices(it) && !winner(it) ? "Vote restorannya dulu" : os.totalN ? `${os.foodN} makanan · ${os.drinkN} minuman dipilih` : "Pilih menu dulu dari HP sebelum sampai";
       topFoodBtns += `<button type="button" class="pfb" data-openpick="food" data-id="${esc(it.id)}"><span class="pfi">${I("food")}</span><span class="pft"><b>Pick your food</b><span>${esc(sub)}</span></span><span class="pfp">${os.totalN ? os.totalN + " item ›" : "Open ›"}</span></button>`;
     }
     F("info").querySelector(".in").innerHTML = `<div class="gh"><span class="c k-${cat}">${I(cat === "snack" ? "snack" : it.t)}${LABEL[cat]}</span><button class="ix btn" aria-label="Close">${I("x")}</button></div>
@@ -625,13 +756,16 @@ if (typeof document !== "undefined") {
   function closeInfo() { F("info").hidden = true; infoId = null; }
 
   let pickState = null; // { id, mode: "food" | "vote" }
+  let cleared = null; // { sk, order }: what Clear list took away, until the sheet closes or the order changes
   function openPick(id, mode) {
-    const day = D.days[dayIx], it = getItems(day).find(x => x.id === id); if (!it) return;
+    const it = stopById(id); if (!it) return;
+    if (choices(it) && !winner(it)) mode = "vote"; // no restaurant yet, so no menu to pick from
+    cleared = null;
     pickState = { id, mode };
     drawPick();
     F("pick").hidden = false;
   }
-  function closePick() { F("pick").hidden = true; pickState = null; }
+  function closePick() { F("pick").hidden = true; pickState = null; cleared = null; }
 
   function drawDishRow(m, os) {
     const me = os.A.me, myQty = Math.max(0, parseInt((os.perAcc[me] || {})[m.id], 10) || 0);
@@ -639,13 +773,14 @@ if (typeof document !== "undefined") {
       const q = Math.max(0, parseInt((os.perAcc[i] || {})[m.id], 10) || 0);
       return q > 0 ? `<span class="vtag${i === me ? " me" : ""}">${esc(os.A.nm(i))} ${q}</span>` : "";
     }).filter(Boolean).join(" ");
-    return `<div class="prow"><div style="min-width:0;flex:1"><div style="font-size:13.5px;font-weight:600;color:var(--ink)">${esc(m.n)}${m.tag ? `<span class="ptag">${esc(m.tag)}</span>` : ""}</div><div class="pmeta"><span>${m.p == null ? "Custom" : rp(m.p)}</span>${tags ? `<span>·</span>${tags}` : ""}</div></div><div class="qbox${myQty > 0 ? " on" : ""}"><button type="button" class="qbtn" data-q="${esc(m.id)}" data-d="-1"${myQty === 0 ? " disabled" : ""} aria-label="Kurangi">−</button><span class="qnum">${myQty}</span><button type="button" class="qbtn pl" data-q="${esc(m.id)}" data-d="1" aria-label="Tambah">+</button></div></div>`;
+    const ph = m.ph && m.ph.f;
+    return `<div class="prow"><div style="min-width:0;flex:1"${ph ? ` data-dph="${esc(ph)}" role="button" tabindex="0"` : ""}><div style="font-size:13.5px;font-weight:600;color:var(--ink)">${esc(m.n)}${ph ? " " + I("photo", "dph") : ""}${m.tag ? `<span class="ptag">${esc(m.tag)}</span>` : ""}</div><div class="pmeta"><span>${m.p == null ? "Custom" : rp(m.p)}</span>${tags ? `<span>·</span>${tags}` : ""}</div></div><div class="qbox${myQty > 0 ? " on" : ""}"><button type="button" class="qbtn" data-q="${esc(m.id)}" data-alt="${esc(m.alt)}" data-d="-1"${myQty === 0 ? " disabled" : ""} aria-label="Kurangi">−</button><span class="qnum">${myQty}</span><button type="button" class="qbtn pl" data-q="${esc(m.id)}" data-alt="${esc(m.alt)}" data-d="1" aria-label="Tambah">+</button></div></div>`;
   }
 
   function drawPick() {
     if (!pickState) return;
-    const day = D.days[dayIx], it = getItems(day).find(x => x.id === pickState.id); if (!it) return closePick();
-    const sk = stopKey(day, it), Q = it.p && D.places[it.p];
+    const day = D.days[dayIx], it = stopById(pickState.id); if (!it) return closePick();
+    const sk = orderKey(day, it), Q = it.p && D.places[it.p];
     if (pickState.mode === "vote" && hasRestoPicks(it)) {
       const vs = voteStats(it.sug);
       F("pick").querySelector(".in").innerHTML = `<div class="gh"><span class="c k-food">${I("vote")}Vote · ${esc(vs.A.nm(vs.A.me))}</span><button type="button" class="px btn" aria-label="Close">${I("x")}</button></div>
@@ -654,8 +789,8 @@ if (typeof document !== "undefined") {
         <div>${vs.rows.map(r => {
           const isLead = vs.maxN > 0 && r.n === vs.maxN;
           const names = r.voters.map(i => `<span class="vtag${i === vs.A.me ? " me" : ""}">${esc(vs.A.nm(i))}</span>`).join(" ");
-          return `<div class="vcrd${isLead ? " lead" : ""}"><div class="pk-h" style="align-items:flex-start"><div style="min-width:0;flex:1"><b>${r.idx + 1}. ${esc(r.x.name)}</b>${isLead ? `<span class="ptag" style="background:var(--hl);color:var(--acc2)">Unggul</span>` : ""}<p style="margin:3px 0;font-size:12.5px;color:var(--mute)">${esc(r.x.why || "")}</p><div class="pk-m">${r.x.area ? `<span>${esc(r.x.area)}</span>` : ""}${r.x.price ? `<span>${esc(r.x.price)}</span>` : ""}<a href="${mapsAt(r.x.lat, r.x.lng)}" target="_blank" rel="noopener">Maps</a></div></div><button type="button" class="vbtn${r.my ? " on" : ""}" data-vpick="${r.idx}">${r.my ? "✓ Vote" : "+ Vote"} · <i>${r.n}</i></button></div>${names ? `<div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:7px">${names}</div>` : ""}</div>`;
-        }).join("")}</div>`;
+          return `<div class="vcrd${isLead ? " lead" : ""}"><div class="pk-h" style="align-items:flex-start"><div style="min-width:0;flex:1"><b>${r.idx + 1}. ${esc(r.x.name)}</b>${isLead ? `<span class="ptag" style="background:var(--hl);color:var(--acc2)">Unggul</span>` : ""}<p style="margin:3px 0;font-size:12.5px;color:var(--mute)">${esc(r.x.why || "")}</p>${credit(r.x)}<div class="pk-m">${r.x.area ? `<span>${esc(r.x.area)}</span>` : ""}${r.x.price ? `<span>${esc(r.x.price)}</span>` : ""}<a href="${mapsAt(r.x.lat, r.x.lng)}" target="_blank" rel="noopener">Maps</a></div></div><button type="button" class="vbtn${r.my ? " on" : ""}" data-vpick="${esc(r.id)}">${r.my ? "✓ Vote" : "+ Vote"} · <i>${r.n}</i></button></div>${names ? `<div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:7px">${names}</div>` : ""}</div>`;
+        }).join("")}</div>${winner(it) ? `<button type="button" class="btn big" data-openpick="food" data-id="${esc(it.id)}" style="margin-top:12px">Buka menu ${esc(winner(it).name)}</button>` : ""}`;
       return;
     }
 
@@ -666,8 +801,10 @@ if (typeof document !== "undefined") {
 
     F("pick").querySelector(".in").innerHTML = `<div class="gh"><span class="c k-food">${I("food")}${esc(os.A.nm(os.A.me))}</span><button type="button" class="px btn" aria-label="Close">${I("x")}</button></div>
       <h3>Pick your food</h3>
-      <p class="when">${esc(Q ? Q[0] : it.title)} · pesan dulu dari HP</p>
+      <p class="when">${esc(it.rest || (Q ? Q[0] : it.title))} · pesan dulu dari HP</p>
+      ${choices(it) ? `<button type="button" class="msp" data-openpick="vote" data-id="${esc(it.id)}">Ganti vote</button>` : ""}
       ${recapBtn}
+      ${Object.keys(os.perAcc[os.A.me]).length ? `<button type="button" class="msp" data-clear>Kosongkan pilihanku</button>` : cleared && cleared.sk === sk ? `<p class="mnote">Pilihanmu dikosongkan. <button type="button" class="msp" data-unclear>Urungkan</button></p>` : ""}
       <div class="psec"><div class="psech"><b style="color:var(--food)">Makanan</b><span>Porsi ${esc(os.A.nm(os.A.me))}</span></div>${os.cat.foods.length ? os.cat.foods.map(m => drawDishRow(m, os)).join("") : `<p class="mnote" style="margin:4px 0">Belum ada daftar makanan. Tambahkan di kolom bawah.</p>`}</div>
       <div class="psec"><div class="psech"><b style="color:var(--spot)">Minuman</b><span>Porsi ${esc(os.A.nm(os.A.me))}</span></div>${os.cat.drinks.length ? os.cat.drinks.map(m => drawDishRow(m, os)).join("") : `<p class="mnote" style="margin:4px 0">Belum ada daftar minuman. Tambahkan di kolom bawah.</p>`}</div>
       <form class="pcust" id="f-pcust"><select name="k" aria-label="Jenis"><option value="food">Makanan</option><option value="drink">Minuman</option></select><input name="n" type="text" maxlength="70" placeholder="Tulis menu tambahan…" required><button type="submit" class="msp on" style="flex:none">+</button></form>`;
@@ -681,12 +818,12 @@ if (typeof document !== "undefined") {
   function closeRecap() { F("recap").hidden = true; }
   function drawRecap() {
     if (!pickState) return;
-    const day = D.days[dayIx], it = getItems(day).find(x => x.id === pickState.id); if (!it) return closeRecap();
-    const os = orderStats(stopKey(day, it), it), Q = it.p && D.places[it.p];
+    const day = D.days[dayIx], it = stopById(pickState.id); if (!it) return closeRecap();
+    const os = orderStats(orderKey(day, it), it), Q = it.p && D.places[it.p];
     const grp = (title, col, L, cnt) => `<div class="rcgrp"><div class="psech" style="margin-bottom:6px"><b style="font-size:14px;color:${col}">${title}</b><span>${cnt ? "Total " + cnt + " porsi" : "Belum ada"}</span></div>${L.map(e => `<div class="rcline"><div style="min-width:0;flex:1"><div style="font-size:15px;font-weight:600;line-height:1.3">${esc(e.item.n)}</div><div style="font-size:12px;color:var(--mute);margin-top:2px">${esc(e.who)}${typeof e.item.p === "number" ? " · @" + rp(e.item.p) : ""}</div></div><span class="rcqty">${e.sum}×</span></div>`).join("")}</div>`;
     F("recap").querySelector(".in").innerHTML = `<div class="gh"><span class="c k-food">${I("food")}Tunjukkan ke Pelayan</span><button type="button" class="rx btn" aria-label="Close">${I("x")}</button></div>
       <h3>Rekap Pesanan Meja</h3>
-      <p class="when">${esc(Q ? Q[0] : it.title)} · Semua akun</p>
+      <p class="when">${esc(it.rest || (Q ? Q[0] : it.title))} · Semua akun</p>
       ${grp("Makanan", "var(--food)", os.foods, os.foodN)}
       ${grp("Minuman", "var(--spot)", os.drinks, os.drinkN)}
       ${os.totalRp ? `<div style="display:flex;justify-content:space-between;align-items:baseline;margin-top:12px;padding-top:10px;border-top:1.5px dashed var(--line)"><span style="font-size:13px;color:var(--mute)">Estimasi total (belum tax/service)</span><b style="font-size:17px;font-weight:700">${rp(os.totalRp)}</b></div>` : ""}
@@ -707,7 +844,7 @@ if (typeof document !== "undefined") {
   const F = id => document.getElementById(id);
   function fillPlaces() {
     syncCustomPlaces();
-    const opts = Object.keys(D.places).map(k => [k, D.places[k][0]]).sort((a, b) => a[1].localeCompare(b[1]));
+    const opts = Object.keys(D.places).filter(k => !k.startsWith("o_")).map(k => [k, D.places[k][0]]).sort((a, b) => a[1].localeCompare(b[1]));
     F("f-place").innerHTML = `<option value="">No place (no travel time)</option>` + opts.map(o => `<option value="${o[0]}">${esc(o[1])}</option>`).join("");
   }
   function prevStopPlace() {
@@ -740,8 +877,8 @@ if (typeof document !== "undefined") {
   async function searchMaps(now) {
     const q = (F("f-mq") && F("f-mq").value || "").trim();
     const st = F("mp-st"), box = F("f-mres"); if (!box) return;
+    const seq = ++mpSeq; // also drops an older answer when the box is cleared
     if (!q || q.length < 2) { box.hidden = true; box.innerHTML = ""; if (st) st.textContent = ""; return; }
-    const seq = ++mpSeq;
     const isUrl = /^https?:\/\//i.test(q) || /^(maps\.app\.goo\.gl|goo\.gl\/maps|(www\.)?google\.[a-z.]+\/maps)\//i.test(q);
     if (st) st.textContent = isUrl ? "Membaca link Maps…" : "Mencari…";
     const out = [];
@@ -750,7 +887,7 @@ if (typeof document !== "undefined") {
       const ql = q.toLowerCase();
       Object.keys(D.places).forEach(k => {
         const P0 = D.places[k];
-        if (P0 && String(P0[0]).toLowerCase().includes(ql)) out.push({ key: k, name: P0[0], area: "Sudah ada di daftar tempat", lat: P0[1], lng: P0[2], cat: D.menus && D.menus[k] ? "food" : "spot" });
+        if (P0 && !k.startsWith("o_") && String(P0[0]).toLowerCase().includes(ql)) out.push({ key: k, name: P0[0], area: "Sudah ada di daftar tempat", lat: P0[1], lng: P0[2], cat: D.menus && D.menus[k] ? "food" : "spot" });
       });
     }
     // 2. Query backend findPlace (handles Google Maps shortlinks + Bali OSM/Photon search)
@@ -789,6 +926,7 @@ if (typeof document !== "undefined") {
     mpHits = out.slice(0, 6);
     if (!mpHits.length) {
       if (st && !isUrl) st.textContent = "Tidak ketemu — coba kata lain / paste link Maps";
+      else if (st && st.textContent === "Membaca link Maps…") st.textContent = "Link belum terbaca. Cek sinyal, lalu coba lagi.";
       box.hidden = true; box.innerHTML = ""; return;
     }
     if (st) st.textContent = mpHits.length + " hasil";
@@ -801,13 +939,13 @@ if (typeof document !== "undefined") {
     let key = p.key;
     if (!key) {
       // Reuse existing place if coordinates & name match closely, otherwise register shared custom place
-      key = Object.keys(D.places).find(k => D.places[k][0].toLowerCase() === p.name.toLowerCase() && Math.hypot(D.places[k][1] - p.lat, D.places[k][2] - p.lng) < 0.003);
+      key = Object.keys(D.places).find(k => !k.startsWith("o_") && D.places[k][0].toLowerCase() === p.name.toLowerCase() && Math.hypot(D.places[k][1] - p.lat, D.places[k][2] - p.lng) < 0.003);
       if (!key) {
         key = "m_" + Math.abs(Math.round(p.lat * 1e4)) + "_" + Math.abs(Math.round(p.lng * 1e4));
         const reg = nearestReg(p.lat, p.lng);
-        const all = Object.assign({}, store.get("items.places") || {});
+        const all = Object.assign({}, store.get(mine("items.places")) || {});
         all[key] = [p.name.slice(0, 70), +p.lat.toFixed(6), +p.lng.toFixed(6), reg];
-        store.set("items.places", all);
+        store.set(mine("items.places"), all);
         fillPlaces();
       }
     }
@@ -862,7 +1000,8 @@ if (typeof document !== "undefined") {
     if (sortable) { sortable.destroy(); sortable = null; }
     if (!window.Sortable) return;
     sortable = window.Sortable.create($("#list"), {
-      handle: ".grip", draggable: ">:not(.leg)", filter: ".locked", animation: 160, delay: 0,
+      handle: ".grip", draggable: ">:not(.leg)", filter: ".locked", animation: 160,
+      delay: 200, delayOnTouchOnly: true, touchStartThreshold: 5, // a swipe that starts on the grip scrolls the page; press and hold drags
       onMove: e => !e.related.classList.contains("locked"),
       onEnd: () => saveOrder(currentOrder())
     });
@@ -1006,16 +1145,33 @@ if (typeof document !== "undefined") {
     if (e.target.closest("#recap .rx") || e.target.id === "recap") { closeRecap(); return; }
     const qb = e.target.closest("[data-q]");
     if (qb && pickState) {
-      const day = D.days[dayIx], it = getItems(day).find(x => x.id === pickState.id);
-      if (it) { setDishQty(stopKey(day, it), qb.dataset.q, +qb.dataset.d); buzz(); drawPick(); if (!F("recap").hidden) drawRecap(); if (infoId === it.id) openInfo(it.id); renderDay(); }
+      const day = D.days[dayIx], it = stopById(pickState.id);
+      if (it) { cleared = null; setDishQty(orderKey(day, it), qb.dataset.q, +qb.dataset.d, qb.dataset.alt); buzz(); drawPick(); if (!F("recap").hidden) drawRecap(); if (infoId === it.id) openInfo(it.id); renderDay(); }
       return;
     }
+    const cl = e.target.closest("[data-clear],[data-unclear]");
+    if (cl && pickState) {
+      const day = D.days[dayIx], it = stopById(pickState.id); if (!it) return;
+      const sk = orderKey(day, it);
+      if ("clear" in cl.dataset) { cleared = { sk, order: myOrder(sk) }; writeMyOrder(sk, null); }
+      else if (cleared && cleared.sk === sk) { writeMyOrder(sk, cleared.order); cleared = null; }
+      buzz(); drawPick(); if (infoId === it.id) openInfo(it.id); renderDay(); return;
+    }
+    const dp = e.target.closest("[data-dph]");
+    if (dp) { openDish(dp.dataset.dph); return; }
     const vb = e.target.closest("[data-vpick]");
-    if (vb && pickState) {
-      const day = D.days[dayIx], it = getItems(day).find(x => x.id === pickState.id);
-      if (it && it.sug) { togglePickVote(it.sug, +vb.dataset.vpick); buzz(); drawPick(); if (infoId === it.id) openInfo(it.id); renderDay(); }
+    if (vb) {
+      const it = stopById(vb.dataset.id || (pickState && pickState.id)); if (!it || !it.sug) return;
+      const before = winner(it);
+      togglePickVote(it.sug, vb.dataset.vpick); buzz(); renderDay();
+      if (pickState) drawPick();
+      if (infoId === it.id) openInfo(it.id);
+      const now = winner(stopById(it.id));
+      if (now && (!before || optId(before) !== optId(now))) openPick(it.id, "food"); // a restaurant has just been chosen: its menu opens
       return;
     }
+    const oph = e.target.closest("[data-oph]");
+    if (oph) { const p = oph.dataset.oph; showPhotos({ title: D.places[p] ? D.places[p][0] : "", p }, D.gal[p]); return; }
     if (e.target.id === "f-mgo") { searchMaps(true); return; }
     const mp = e.target.closest("[data-mpix]");
     if (mp) { pickMapsHit(+mp.dataset.mpix); return; }
@@ -1030,15 +1186,15 @@ if (typeof document !== "undefined") {
     if (e.target.closest("#gal .gp")) { galStep(-1); return; }
     if (e.target.closest("#gal .gn")) { galStep(1); return; }
     const cardEl = e.target.closest("#list .item");
-    if (cardEl && !e.target.closest("button,a,.pbs")) { openInfo(cardEl.dataset.id); return; }
+    if (cardEl && !e.target.closest("button,a,.pbs,.opc")) { openInfo(cardEl.dataset.id); return; }
   });
-  document.addEventListener("keydown", e => { const pk = e.target.closest && e.target.closest(".pin"); if (pk && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); flashPlace(pk.dataset.p); return; } if (e.key === "Escape") { $("#sheet").hidden = true; closeEdit(); if (!F("recap").hidden) closeRecap(); else if (!F("pick").hidden) closePick(); else if (gal) closeGallery(); else if (infoId) closeInfo(); } if (gal && e.key === "ArrowLeft") galStep(-1); if (gal && e.key === "ArrowRight") galStep(1); });
+  document.addEventListener("keydown", e => { const pk = e.target.closest && e.target.closest(".pin"); if (pk && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); flashPlace(pk.dataset.p); return; } if (e.key === "Escape") { $("#sheet").hidden = true; closeEdit(); if (gal) closeGallery(); else if (!F("recap").hidden) closeRecap(); else if (!F("pick").hidden) closePick(); else if (infoId) closeInfo(); } if (e.key === "Enter" && e.target.dataset && e.target.dataset.dph) openDish(e.target.dataset.dph); if (gal && e.key === "ArrowLeft") galStep(-1); if (gal && e.key === "ArrowRight") galStep(1); });
   F("form").addEventListener("submit", saveEdit);
   document.addEventListener("submit", e => {
     if (e.target && e.target.id === "f-pcust" && pickState) {
       e.preventDefault();
-      const day = D.days[dayIx], it = getItems(day).find(x => x.id === pickState.id);
-      if (it) { addCustomMenuItem(stopKey(day, it), e.target.k.value, e.target.n.value); drawPick(); if (infoId === it.id) openInfo(it.id); renderDay(); }
+      const day = D.days[dayIx], it = stopById(pickState.id);
+      if (it) { cleared = null; addCustomMenuItem(orderKey(day, it), e.target.k.value, e.target.n.value); drawPick(); if (infoId === it.id) openInfo(it.id); renderDay(); }
     }
   });
   if (F("f-mq")) {
@@ -1063,7 +1219,7 @@ if (typeof document !== "undefined") {
   }
   $("#list").addEventListener("scroll", e => { const w = e.target; if (w.dataset && w.dataset.pbw) { const k = D.days[dayIx].id + "." + w.dataset.pbw; if (w.scrollLeft > 10) pbAt[k] = w.scrollLeft; else delete pbAt[k]; } }, true);
   let sx = null, sy = 0;
-  $("#list").addEventListener("touchstart", e => { if (e.target.closest(".grip,.pbs")) { sx = null; return; } sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
+  $("#list").addEventListener("touchstart", e => { if (e.target.closest(".grip,.pbs,.opc")) { sx = null; return; } sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
   $("#list").addEventListener("touchend", e => {
     if (sx == null) return; const day = D.days[dayIx]; if (!day.groups) return;
     const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy; sx = null;
@@ -1078,7 +1234,7 @@ if (typeof document !== "undefined") {
 
   useWx(store.get("wx"));
   renderTrip(); renderDates(); renderDay(); renderCredits(); renderContacts(); renderLaundry(); show(tab);
-  window.APP = { refresh() { fillPlaces(); renderDates(); renderDay(); if (tab === "map") renderMap(); if (!$("#x-contacts .ctadd[open]")) renderContacts(); if (infoId && !F("info").hidden) openInfo(infoId); if (pickState && !F("pick").hidden && !(document.activeElement && document.activeElement.closest("#f-pcust"))) drawPick(); if (pickState && !F("recap").hidden) drawRecap(); } };
+  window.APP = { suggest: suggestFor, refresh() { fillPlaces(); renderDates(); renderDay(); if (tab === "map") renderMap(); if (!$("#x-contacts .ctadd[open]")) renderContacts(); if (infoId && !F("info").hidden) openInfo(infoId); if (pickState && !F("pick").hidden && !(document.activeElement && document.activeElement.closest("#f-pcust"))) drawPick(); if (pickState && !F("recap").hidden) drawRecap(); } };
   freshWx(); setInterval(freshWx, 6e5); document.addEventListener("visibilitychange", freshWx); addEventListener("online", freshWx);
   window.addEventListener("load", initSort);
 }
