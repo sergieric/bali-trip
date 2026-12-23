@@ -20,7 +20,7 @@ const ALIAS = D.alias || {}; // measured-leg stand-ins, kept with the trip data
 function lookup(a, b) {
   const get = (x, y) => D.maps[x + "|" + y] || D.maps[y + "|" + x];
   const direct = get(a, b);
-  if (direct) return { m: direct[0], k: direct[1], est: false };
+  if (direct) return { m: direct[0], k: direct[1], est: !!direct[2] };
   const ca = [[a, 0]], cb = [[b, 0]];
   if (ALIAS[a]) ca.push([ALIAS[a], hav(a, ALIAS[a])]);
   if (ALIAS[b]) cb.push([ALIAS[b], hav(b, ALIAS[b])]);
@@ -71,7 +71,59 @@ function compute(day, order) {
   return { rows: out, end: out[out.length - 1].start, over };
 }
 
-if (typeof module !== "undefined") { module.exports = { compute, leg, fmt, toM }; }
+// Grab estimate for ONE car, in thousands of rupiah, as [low, high]. Rates live in the trip data: grab = { base, km, min }.
+function fare(L) {
+  const G = D.grab; if (!G || !L || L.mode !== "car") return null;
+  return [0, 1].map(i => { const v = Math.max(G.min[i], G.base[i] + G.km[i] * L.km) / 5; return 5 * (i ? Math.ceil(v) : Math.floor(v)); });
+}
+const dayFare = rows => { const f = rows.map(r => fare(r.leg)).filter(Boolean); return f.length ? { n: f.length, v: f.reduce((a, x) => [a[0] + x[0], a[1] + x[1]], [0, 0]) } : null; };
+const rpk = v => v[1] < 1000 ? "Rp" + v[0] + "-" + v[1] + "rb" : "Rp" + v.map(x => (x / 1000).toFixed(1).replace(".", ",")).join("-") + "jt";
+
+// ----- Plan B: indoor stand-ins for an outdoor stop. Choices live in the trip data: planb = { pool: { place: {...} }, for: { "day.stop": [[place, changes], ...] } } -----
+const PB = D.planb || { pool: {}, for: {} };
+const pbHours = (o, wd) => (o.cl || []).includes(wd) ? null : (o.ow && o.ow[wd]) || o.op; // [opens, closes] in minutes on that weekday, null = closed
+// put a choice in the list in place of the stop; the stop it replaces travels inside the new one, so it can always come back
+function pbPut(items, it, o) {
+  const out = JSON.parse(JSON.stringify(items)), k = out.findIndex(x => x.id === it.id); if (k < 0) return out;
+  const old = out[k], n = { id: "pb-" + it.id, t: o.t || "act", title: o.title, p: o.p, d: o.d, note: o.note };
+  if (o.kid) n.kid = 1; if (o.fix) n.fix = o.fix; if (old.g) n.g = old.g; if (old.by) n.by = old.by; if (o.sug) n.sug = o.sug;
+  n.pb = { o: old, n: (out[k + 1] || {}).id, w: [] };
+  out.splice(k, 1);
+  for (const id in o.with || {}) { const s = out.find(x => x.id === id); if (!s) continue; const w = { id, a: {}, b: {} }; for (const f in o.with[id]) { w.a[f] = s[f] === undefined ? null : s[f]; w.b[f] = o.with[id][f]; if (w.b[f] === null) delete s[f]; else s[f] = w.b[f]; } n.pb.w.push(w); }
+  const a = o.aft ? out.findIndex(x => x.id === o.aft) : -1;
+  out.splice(a >= 0 ? a + 1 : k, 0, n); return out;
+}
+function pbBack(items, id) {
+  const out = JSON.parse(JSON.stringify(items)), k = out.findIndex(x => x.id === id), pb = k >= 0 && out[k].pb; if (!pb) return out;
+  out.splice(k, 1);
+  pb.w.forEach(w => { const s = out.find(x => x.id === w.id); if (s) for (const f in w.b) if (JSON.stringify(s[f] === undefined ? null : s[f]) === JSON.stringify(w.b[f])) { if (w.a[f] === null) delete s[f]; else s[f] = w.a[f]; } }); // a field someone changed by hand since then stays
+  const j = out.findIndex(x => x.id === pb.n); out.splice(j >= 0 ? j : Math.min(k, out.length), 0, pb.o); return out;
+}
+// the choices for a stop, each with the time it would really start that day
+function pbList(day, items, it, wd) {
+  if (!it || !it.p || it.lock || it.pb || !D.places[it.p]) return [];
+  const own = PB.for[day.id + "." + it.id], used = items.filter(x => x.id !== it.id).map(x => x.p);
+  if (!own && !it.out) return [];
+  const view = L => compute(Object.assign({}, day, { items: L }), null), now = view(items).rows.find(r => r.it.id === it.id);
+  const make = o => {
+    const h = pbHours(o, wd), go = () => view(pbPut(items, it, o)).rows.find(r => r.it.id === "pb-" + it.id);
+    let r = go(); if (h && !o.fix && r.start < h[0]) { o.fix = fmt(h[0]); r = go(); } // too early: wait for the doors, shown as free time
+    return { o, r, h, ok: !!h && r.start + Math.min(45, o.d) <= h[1] && !r.late };
+  };
+  const pick = (p, x) => PB.pool[p] && D.places[p] ? Object.assign({ p }, PB.pool[p], x) : null;
+  if (own) return own.map(x => pick(x[0], x[1])).filter(o => o && !used.includes(o.p)).map(make);
+  // no hand-picked choice (a stop somebody added): the two nearest that are open at that time
+  return Object.keys(PB.pool).filter(p => !PB.pool[p].nf && D.places[p] && !used.includes(p) && hav(it.p, p) < 12).sort((a, b) => hav(it.p, a) - hav(it.p, b)).slice(0, 8)
+    .map(p => make(pick(p, Object.assign({ d: Math.max(45, Math.min(it.d || 60, PB.pool[p].d)) }, it.fix ? { fix: it.fix } : {})))).filter(x => x.ok && Math.abs(x.r.start - now.start) < 150).slice(0, 2);
+}
+// highest chance of rain (%) in the hours of a stop, from the hourly forecast; null when there is none
+function rainAt(H, di, from, to) {
+  if (!H) return null; let m = null, at = 0;
+  for (let h = Math.floor(from / 60); h * 60 < Math.max(to, from + 1); h++) { const v = H[di * 24 + h]; if (typeof v === "number" && (m === null || v > m)) { m = v; at = h; } }
+  return m === null ? null : { p: m, h: at };
+}
+
+if (typeof module !== "undefined") { module.exports = { compute, leg, fmt, toM, fare, dayFare, rpk, pbPut, pbBack, pbList, rainAt }; }
 
 if (typeof document !== "undefined") {
   const $ = s => document.querySelector(s);
@@ -150,21 +202,27 @@ if (typeof document !== "undefined") {
 
   // fresh forecast from Open-Meteo, one request per region; the last answer is kept for when there is no signal
   const WXH = 3 * 36e5, REG = Object.keys(D.weather);
+  const RAIN = 60; // the Plan B card comes out by itself from this chance of rain (%)
+  let hourly = {}, wxAt = 0; // region -> chance of rain per hour, from the first trip day 00:00
+  const weekday = di => new Date(DAY0 + di * 864e5).getUTCDay();
+  const rainOf = r => { const Q = r.it.p && D.places[r.it.p]; return Q ? rainAt(hourly[Q[3]], dayIx, r.start, r.end) : null; };
+  const over = r => Date.now() > DAY0 - 8 * 36e5 + dayIx * 864e5 + r.end * 6e4; // Bali is UTC+8
   function useWx(x) {
     if (!x || !x.w) return false;
+    hourly = x.h || {}; wxAt = x.at;
     REG.forEach(k => { (x.w[k] || []).forEach((v, i) => { if (v && D.weather[k][i]) D.weather[k][i] = v; }); (x.t && x.t[k] || []).forEach((v, i) => { if (v && D.temp && D.temp[k] && D.temp[k][i]) D.temp[k][i] = v; }); });
     const e = $("#wx-at"); if (e) e.textContent = "Terakhir diperbarui " + new Date(x.at).toLocaleString("id-ID", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) + ".";
     return true;
   }
   async function freshWx() {
     const old = store.get("wx"), last = new Date(DAY0 + (D.days.length - 1) * 864e5);
-    if (document.hidden || old && Date.now() - old.at < WXH || Date.now() > DAY0 + D.days.length * 864e5) return;
-    const iso = d => d.toISOString().slice(0, 10), mid = REG.map(k => { const L = Object.values(D.places).filter(q => q[3] === k), avg = i => (L.reduce((a, q) => a + q[i], 0) / L.length).toFixed(2); return [avg(1), avg(2)]; });
+    if (document.hidden || old && old.h && Date.now() - old.at < WXH || Date.now() > DAY0 + D.days.length * 864e5) return;
+    const iso = d => d.toISOString().slice(0, 10), mid = REG.map(k => { const L = Object.values(D.places).filter(q => q[3] === k && !q[4]), avg = i => (L.reduce((a, q) => a + q[i], 0) / L.length).toFixed(2); return [avg(1), avg(2)]; });
     try {
-      const r = await fetch("https://api.open-meteo.com/v1/forecast?latitude=" + mid.map(m => m[0]) + "&longitude=" + mid.map(m => m[1]) + "&daily=weather_code,precipitation_probability_max,temperature_2m_max,temperature_2m_min&timezone=Asia%2FMakassar&start_date=" + iso(new Date(DAY0)) + "&end_date=" + iso(last));
+      const r = await fetch("https://api.open-meteo.com/v1/forecast?latitude=" + mid.map(m => m[0]) + "&longitude=" + mid.map(m => m[1]) + "&daily=weather_code,precipitation_probability_max,temperature_2m_max,temperature_2m_min&hourly=precipitation_probability&timezone=Asia%2FMakassar&start_date=" + iso(new Date(DAY0)) + "&end_date=" + iso(last));
       const j = [].concat(await r.json()); if (!r.ok || j.length !== REG.length) return;
-      const x = { at: Date.now(), w: {}, t: {} }, n = v => typeof v === "number";
-      j.forEach((q, i) => { const d = q.daily; x.w[REG[i]] = d.time.map((_, k) => n(d.weather_code[k]) && n(d.precipitation_probability_max[k]) ? [d.weather_code[k], d.precipitation_probability_max[k]] : null); x.t[REG[i]] = d.time.map((_, k) => n(d.temperature_2m_max[k]) && n(d.temperature_2m_min[k]) ? [d.temperature_2m_max[k], d.temperature_2m_min[k]] : null); });
+      const x = { at: Date.now(), w: {}, t: {}, h: {} }, n = v => typeof v === "number";
+      j.forEach((q, i) => { const d = q.daily; if (q.hourly) x.h[REG[i]] = q.hourly.precipitation_probability; x.w[REG[i]] = d.time.map((_, k) => n(d.weather_code[k]) && n(d.precipitation_probability_max[k]) ? [d.weather_code[k], d.precipitation_probability_max[k]] : null); x.t[REG[i]] = d.time.map((_, k) => n(d.temperature_2m_max[k]) && n(d.temperature_2m_min[k]) ? [d.temperature_2m_max[k], d.temperature_2m_min[k]] : null); });
       store.set("wx", x); useWx(x); renderDay();
     } catch (e) { } // no signal: the last forecast stays
   }
@@ -205,13 +263,14 @@ if (typeof document !== "undefined") {
   function renderDay() {
     const day = D.days[dayIx], c = calc(day), p = dparts(day), items = getItems(day);
     const pic = items.find(i => i.img) || day.items.find(i => i.img);
-    const w = wxFor(day.items[0].p, dayIx);
+    const w = wxFor(day.items[0].p, dayIx), cost = dayFare(c.rows);
     $("#hero").innerHTML = `<div class="db"><span class="w">${p.w}</span><span class="n">${p.n}</span><span class="m">${p.m}</span></div>
       <div class="ph">${pic ? `<img src="img/${esc(pic.img)}.jpg" alt="">` : ""}</div>`;
     $("#sum").innerHTML = `
       <div class="tile">${w ? I(w.i) : I("cloud")}<span>Weather</span><b>${w ? w.p + "% rain" : "No data"}</b></div>
-      <div class="tile">${I(day.car)}<span>${day.car === "bus" ? "HiAce" : "Grab"}</span><b>${day.hiace ? fmt(toM(day.hiace)) : "On call"}</b></div>
+      <div class="tile">${I(day.car)}<span>${day.car === "bus" ? "HiAce" : cost ? "Grab, 1 mobil" : "Grab"}</span><b${cost ? ' class="gr1"' : ""}>${day.hiace ? fmt(toM(day.hiace)) : cost ? rpk(cost.v) : "On call"}</b></div>
       <div class="tile">${I("stay")}<span>Stay</span><b>${esc(day.stay.split(",")[0])}</b></div>
+      ${cost ? `<p class="dn">Estimasi Grab hari ini untuk 1 mobil (4 kursi), ${cost.n} perjalanan. Harga asli lihat di Grab.</p>` : ""}
       ${day.note ? `<p class="dn">${esc(day.note)}</p>` : ""}`;
     const done = doneSet(day), g = grpOf(day);
     $("#grp").hidden = !day.groups;
@@ -222,36 +281,88 @@ if (typeof document !== "undefined") {
         <div class="gdots">${day.groups.map((x, i) => `<i class="${i === k ? "on" : ""}"></i>`).join("")}</div>`;
     }
     $("#list").className = g ? "grp-" + g : "";
-    $("#list").innerHTML = c.rows.map(r => card(r, done)).join("");
+    $("#list").innerHTML = c.rows.map(r => card(r, done, day)).join("");
+    document.querySelectorAll("#list .pbw").forEach(w => { w.scrollLeft = pbAt[day.id + "." + w.dataset.pbw] || 0; }); // a refresh keeps the card that is showing
     $("#foot").innerHTML = `<button id="add" class="btn add">${I("plus")}Add stop</button>
       <p>Ends around <b>${fmt(c.end)}</b>${c.over ? `<br>HiAce overtime about ${dur(r5(c.over))}, about Rp${Math.ceil(c.over / 30) * (D.otRate || 0)}k` : ""}</p>
       ${isChanged(day) ? `<button id="reset" class="btn">Reset to original plan</button>` : ""}`;
     initSort();
   }
 
-  function card(r, done) {
+  // Plan B cards. They come out by themselves when rain is likely in the hours of the stop, or by hand with the Plan B button.
+  const pbOpen = {}, pbAt = {}; // stops opened by hand, and the ones now showing a Plan B card (this phone, this visit)
+  const pbFor = it => pbList(D.days[dayIx], viewItems(D.days[dayIx]), it, weekday(dayIx));
+  const hrs = x => x.o.ht || (x.h ? "Buka " + fmt(x.h[0]) + " sampai " + fmt(x.h[1]) : "Tutup hari ini");
+  const wayTo = x => x.r.leg ? `${dur(x.r.leg.plan)} · ${km1(x.r.leg.km)} km` : "Di tempat yang sama";
+  function pbCards(it, L, rain) {
+    return `<div class="pbs">${L.map((x, i) => `<div class="pbc" data-pbo="${i}">
+      <div class="pbt" aria-hidden="true">${I("rain")}<span>Plan B</span></div>
+      <div class="pbb"><div class="pbk">Plan B${L.length > 1 ? ` · ${i + 1} dari ${L.length}` : ""}<button class="pbx" data-pbx aria-label="Close Plan B">${I("x")}</button></div>
+        <b>${esc(x.o.title)}</b>
+        <span class="pbm">${fmt(x.r.start)} · ${wayTo(x)}</span>
+        <span class="pbm${x.ok ? "" : " bad"}">${hrs(x)}</span>
+        <span class="pbw1">${esc(x.o.why)}</span>
+        <div class="pba"><button class="pbs1" data-pbswap="${i}"${x.ok ? "" : " disabled"}>Swap</button><button class="pbs2" data-pbinfo="${i}">Details</button></div></div>
+    </div>`).join("")}</div>`;
+  }
+  const pbW = id => document.querySelector(`#list [data-pbw="${id}"]`);
+  function pbGo(w, i) { const c = w.querySelectorAll(".pbc")[i]; if (c) w.scrollTo({ left: c.offsetLeft - w.querySelector(".item").offsetLeft, behavior: "smooth" }); }
+  function openPb(id) { const w0 = pbW(id); if (!w0) { pbOpen[D.days[dayIx].id + "." + id] = 1; renderDay(); } const w = pbW(id); if (!w) return; w.scrollIntoView({ block: "nearest" }); requestAnimationFrame(() => pbGo(w, 0)); }
+  function closePb(id) {
+    const k = D.days[dayIx].id + "." + id, w = pbW(id); delete pbAt[k];
+    if (w) w.scrollTo({ left: 0, behavior: "smooth" });
+    if (pbOpen[k]) { delete pbOpen[k]; setTimeout(renderDay, w ? 320 : 0); }
+  }
+  function toast(t) { const e = F("mstoast"); if (!e) return; e.textContent = t; e.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => e.hidden = true, 4000); }
+  function doSwap(id, i) {
+    const day = D.days[dayIx], it = getItems(day).find(x => x.id === id), x = pbFor(it)[i]; if (!x || !x.ok) return;
+    delete pbOpen[day.id + "." + id]; delete pbAt[day.id + "." + id];
+    closeInfo(); saveItems(day, pbPut(getItems(day), it, x.o)); if (tab === "map") renderMap(); toast("Swapped for everyone. Tap Undo on the card to go back.");
+  }
+  function pbInfo(id, i) {
+    const it = getItems(D.days[dayIx]).find(x => x.id === id), L = pbFor(it), x = L[i]; if (!x) return;
+    const o = x.o; infoId = id;
+    const also = Object.keys(o.with || {}).map(k => { const c = o.with[k], s = getItems(D.days[dayIx]).find(y => y.id === k); return !s ? "" : c.title ? s.title + " jadi " + c.title : c.d ? s.title + " jadi " + dur(c.d) : ""; }).filter(Boolean);
+    F("info").querySelector(".in").innerHTML = `<div class="gh"><span class="c pbl">${I("rain")}Plan B</span><button class="ix btn" aria-label="Close">${I("x")}</button></div>
+      <h3>${esc(o.title)}</h3><p class="when"><b>${fmt(x.r.start)} to ${fmt(x.r.end)}</b> · ganti dari ${esc(it.title)}</p>
+      <p>${esc(o.why)}</p>
+      <h4>Hours</h4><p>${hrs(x)}${o.last ? ". " + esc(o.last) : ""}</p>
+      ${o.price ? `<h4>Tickets</h4><p>${esc(o.price)}</p>` : ""}
+      <h4>Drive</h4><p>${x.r.leg ? `${dur(x.r.leg.plan)}, ${km1(x.r.leg.km)} km${x.r.leg.est ? " (perkiraan)" : ""}` : "Di tempat yang sama."}</p>
+      ${also.length ? `<h4>Also changes</h4><p>${also.map(esc).join("<br>")}</p>` : ""}
+      ${o.chk ? `<p class="adv">${I("info")}${esc(o.chk)}</p>` : ""}
+      ${wxAt && Object.keys(hourly).length ? `<p class="mnote">Ramalan per jam terakhir diambil ${new Date(wxAt).toLocaleString("id-ID", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}.</p>` : ""}
+      <div class="acts2"><button class="btn add" data-pbswap="${i}" data-id="${esc(id)}"${x.ok ? "" : " disabled"}>Swap</button><a class="btn" href="${placeUrl(o.p)}" target="_blank" rel="noopener">${I("info")}Maps</a>${((D.social || {})[o.p] || []).slice(0, 1).map(s => `<a class="btn" href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.platform)}</a>`).join("")}</div>`;
+    F("info").hidden = false;
+  }
+
+  function card(r, done, day) {
     const it = r.it, L = r.leg;
     let legHtml = r.wait >= 10 ? `<div class="leg">${I("clock")}<span>Free time ${dur(r.wait)}</span></div>` : "";
     if (L) {
       const lw = wxFor(L.to, dayIx);
       legHtml = `<div class="leg">${I(L.mode)}<span>${fmt(L.dep)} · ${dur(L.plan)} · ${km1(L.km)} km${L.est ? " · est." : ""}</span>${lw ? I(lw.i, "sm") : ""}<a href="${mapsUrl(L.from, L.to)}" target="_blank" rel="noopener">Maps</a></div>`;
     }
-    const wx = it.out ? wxFor(it.p, dayIx) : null;
+    const f = fare(L); if (f) legHtml = legHtml.replace(/<\/div>$/, "") + `<small>Grab 1 mobil, sekitar ${rpk(f)}</small></div>`;
+    const rain = it.out ? rainOf(r) : null, dw = it.out ? wxFor(it.p, dayIx) : null, wx = dw && rain ? { i: rain.p >= 50 ? "rain" : dw.i === "rain" || dw.i === "storm" ? "cloud" : dw.i, p: rain.p } : dw;
+    const L2 = pbFor(it), key = day.id + "." + it.id, out = L2.length && (pbOpen[key] || rain && rain.p >= RAIN && !over(r) && !done.has(it.id));
     const cat = it.snack ? "snack" : it.t, ok = done.has(it.id);
     const place = it.p && D.places[it.p] ? D.places[it.p][0] : "";
-    return `${legHtml}<div class="item ${it.t}${it.lock ? " locked" : ""}${r.late ? " late" : ""}${ok ? " done" : ""}${it.g ? " split" : ""}" data-id="${esc(it.id)}">
+    return `${legHtml}${out ? `<div class="pbw" data-pbw="${esc(it.id)}">` : ""}<div class="item ${it.t}${it.lock ? " locked" : ""}${r.late ? " late" : ""}${ok ? " done" : ""}${it.g ? " split" : ""}" data-id="${esc(it.id)}">
       <button class="dot" aria-label="${ok ? "Mark not done" : "Mark done"}" aria-pressed="${ok}">${I("check")}</button>
       <div class="tmc"><b>${fmt(r.start)}</b>${it.d ? `<span>${fmt(r.end)}</span>` : ""}</div>
       <div class="bd">
         <div class="tt"><b>${esc(it.title)}</b></div>
         ${place ? `<div class="sub">${esc(place)}</div>` : ""}
-        <div class="ch"><span class="c k-${cat}">${I(cat === "snack" ? "snack" : it.t)}${LABEL[cat]}</span>${it.kid ? `<span class="c">${I("kids")}Kids friendly</span>` : ""}${wx ? `<span class="c">${I(wx.i)}${wx.p}%</span>` : ""}${it.d ? `<span class="c">${I("clock")}${dur(it.d)}</span>` : ""}${it.sug ? `<span class="c sg">${(D.sug[it.sug] || []).length} picks</span>` : ""}${it.by ? `<span class="c by">${I("user")}${esc(it.by)}</span>` : ""}</div>
+        <div class="ch"><span class="c k-${cat}">${I(cat === "snack" ? "snack" : it.t)}${LABEL[cat]}</span>${it.kid ? `<span class="c">${I("kids")}Kids friendly</span>` : ""}${wx && !(out && rain && rain.p >= RAIN) ? `<span class="c">${I(wx.i)}${wx.p}%</span>` : ""}${it.d ? `<span class="c">${I("clock")}${dur(it.d)}</span>` : ""}${it.sug ? `<span class="c sg">${(D.sug[it.sug] || []).length} picks</span>` : ""}${it.by ? `<span class="c by">${I("user")}${esc(it.by)}</span>` : ""}${L2.length && !out ? `<button class="c pbl" data-pb="${esc(it.id)}">${I("rain")}Plan B</button>` : ""}${it.pb ? `<span class="c pbl">Plan B</span><button class="c pbu" data-pbu="${esc(it.id)}">Undo</button>` : ""}</div>
+        ${it.pb ? `<p class="nt">Ganti dari ${esc(it.pb.o.title)}</p>` : ""}
+        ${out && rain && rain.p >= RAIN ? `<p class="nt rn">${I("rain")}Hujan ${rain.p}% sekitar jam ${fmt(rain.h * 60)}</p>` : ""}
         ${it.note ? `<p class="nt">${esc(it.note)}</p>` : ""}
         ${r.late ? `<p class="lt">${I("alert")}Late ${dur(r.late)} (planned ${esc(it.fix || it.due)})</p>` : ""}
       </div>
       ${it.img ? `<button class="thb" data-g="${esc(it.id)}" aria-label="Photos of ${esc(it.title)}"><img class="th" src="img/${esc(it.img)}.jpg" alt="" loading="lazy">${galCount(it) > 1 ? `<span class="gc">${galCount(it)}</span>` : ""}</button>` : ""}
       <div class="side"><button class="pen" aria-label="Edit ${esc(it.title)}">${I("pencil")}</button>${it.lock ? "" : `<button class="grip" aria-label="Drag ${esc(it.title)}">${I("grip")}</button><div class="mv"><button class="up" aria-label="Move up">▲</button><button class="dn2" aria-label="Move down">▼</button></div>`}</div>
-    </div>`;
+    </div>${out ? pbCards(it, L2, rain) + "</div>" : ""}`;
   }
 
 
@@ -319,24 +430,24 @@ if (typeof document !== "undefined") {
     const det = Object.entries((D.det || {}).places || {}).map(([k, d]) => li(name(k), [d.priceSource].concat(d.sources || []).filter((x, i, a) => x && a.findIndex(y => y && y.url === x.url) === i))).join("");
     const men = Object.values(D.menus || {}).map(m => li(m.name, (m.sources || []).concat(m.photoLinks || []))).join("");
     const sug = Object.values(D.sug || {}).flat().map(x => li(x.name, x.sources)).join("");
-    el.innerHTML = `<details><summary>Places and tickets</summary><ul class="cr">${det}</ul></details><details><summary>Menus</summary><ul class="cr">${men}</ul></details><details><summary>Picks</summary><ul class="cr">${sug}</ul></details>`;
+    el.innerHTML = `<details><summary>Places and tickets</summary><ul class="cr">${det}</ul></details><details><summary>Menus</summary><ul class="cr">${men}</ul></details><details><summary>Picks</summary><ul class="cr">${sug}</ul></details>${Object.keys(PB.pool).length ? `<details><summary>Plan B</summary><ul class="cr">${Object.keys(PB.pool).map(k => li(name(k), PB.pool[k].src)).join("")}</ul></details>` : ""}${D.grab ? `<details><summary>Grab estimate</summary><p>${esc(D.grab.note)}</p><ul class="cr">${li("Rates", D.grab.src)}</ul></details>` : ""}`;
   }
   let infoId = null;
   function openInfo(id) {
     const day = D.days[dayIx], c = calc(day), r = c.rows.find(x => x.it.id === id); if (!r) return;
     const it = r.it, cat = it.snack ? "snack" : it.t, Q = it.p && D.places[it.p];
-    const w = it.p ? wxFor(it.p, dayIx) : null, tp = Q && D.temp && D.temp[Q[3]] && D.temp[Q[3]][dayIx];
+    const hr = rainOf(r), w = it.p ? wxFor(it.p, dayIx) : null, tp = Q && D.temp && D.temp[Q[3]] && D.temp[Q[3]][dayIx];
     const dk = it.dk || it.p;
     infoId = id;
     F("info").querySelector(".in").innerHTML = `<div class="gh"><span class="c k-${cat}">${I(cat === "snack" ? "snack" : it.t)}${LABEL[cat]}</span><button class="ix btn" aria-label="Close">${I("x")}</button></div>
       <h3>${esc(it.title)}</h3>
       <p class="when"><b>${fmt(r.start)}${it.d ? " to " + fmt(r.end) : ""}</b>${Q ? ` · ${esc(Q[0])}` : ""}</p>
-      ${w || tp ? `<div class="wx">${w ? `${I(w.i)}<span>${w.p}% rain</span>` : ""}${tp ? `<span>${Math.round(tp[1])} to ${Math.round(tp[0])}°C</span>` : ""}</div>` : ""}
+      ${w || tp ? `<div class="wx">${w ? `${I(w.i)}<span>${hr ? hr.p : w.p}% rain</span>` : ""}${tp ? `<span>${Math.round(tp[1])} to ${Math.round(tp[0])}°C</span>` : ""}</div>` : ""}
       ${it.note ? `<p>${esc(it.note)}</p>` : ""}
       ${detHtml(dk)}${Q && Q[3] === "k" ? detHtml(D.regionDet && D.regionDet.k) : ""}
       ${sugHtml(it.sug)}
       ${menuHtml(it)}
-      <div class="acts2">${Q ? `<a class="btn" href="${placeUrl(it.p)}" target="_blank" rel="noopener">${I("info")}Maps</a>` : ""}${galCount(it) ? `<button class="btn" data-g="${esc(it.id)}">${I("images")}Photos</button>` : ""}<button class="btn" data-edit="${esc(it.id)}">${I("pencil")}Edit</button></div>`;
+      <div class="acts2">${Q ? `<a class="btn" href="${placeUrl(it.p)}" target="_blank" rel="noopener">${I("info")}Maps</a>` : ""}${galCount(it) ? `<button class="btn" data-g="${esc(it.id)}">${I("images")}Photos</button>` : ""}${pbFor(it).length ? `<button class="btn" data-pb="${esc(it.id)}">${I("rain")}Plan B</button>` : ""}<button class="btn" data-edit="${esc(it.id)}">${I("pencil")}Edit</button></div>`;
     F("info").hidden = false;
   }
   function closeInfo() { F("info").hidden = true; infoId = null; }
@@ -395,7 +506,7 @@ if (typeof document !== "undefined") {
     if (sortable) { sortable.destroy(); sortable = null; }
     if (!window.Sortable) return;
     sortable = window.Sortable.create($("#list"), {
-      handle: ".grip", draggable: ".item", filter: ".locked", animation: 160, delay: 0,
+      handle: ".grip", draggable: ">:not(.leg)", filter: ".locked", animation: 160, delay: 0,
       onMove: e => !e.related.classList.contains("locked"),
       onEnd: () => saveOrder(currentOrder())
     });
@@ -508,6 +619,14 @@ if (typeof document !== "undefined") {
     if (e.target.id === "f-cancel") { closeEdit(); return; }
     if (e.target.id === "f-del") { delEdit(); return; }
     if (e.target.id === "edit") { closeEdit(); return; }
+    const pb = e.target.closest("[data-pb],[data-pbu],[data-pbx],[data-pbswap],[data-pbinfo],.pbt");
+    if (pb) {
+      const w = pb.closest(".pbw"), id = pb.dataset.pb || pb.dataset.pbu || pb.dataset.id || (w && w.dataset.pbw), v = pb.dataset;
+      if (v.pb) { closeInfo(); openPb(id); } else if (v.pbu) { const day = D.days[dayIx]; saveItems(day, pbBack(getItems(day), id)); if (tab === "map") renderMap(); }
+      else if (v.pbswap) doSwap(id, +v.pbswap); else if (v.pbinfo) pbInfo(id, +v.pbinfo); else if ("pbx" in v) closePb(id);
+      else pbGo(w, +pb.closest(".pbc").dataset.pbo);
+      return;
+    }
     const dot = e.target.closest("#list .dot");
     if (dot) {
       const day = D.days[dayIx], s = doneSet(day), id = dot.closest(".item").dataset.id;
@@ -535,7 +654,7 @@ if (typeof document !== "undefined") {
     if (e.target.closest("#gal .gp")) { galStep(-1); return; }
     if (e.target.closest("#gal .gn")) { galStep(1); return; }
     const cardEl = e.target.closest("#list .item");
-    if (cardEl && !e.target.closest("button,a")) { openInfo(cardEl.dataset.id); return; }
+    if (cardEl && !e.target.closest("button,a,.pbs")) { openInfo(cardEl.dataset.id); return; }
   });
   document.addEventListener("keydown", e => { const pk = e.target.closest && e.target.closest(".pin"); if (pk && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); flashPlace(pk.dataset.p); return; } if (e.key === "Escape") { $("#sheet").hidden = true; closeEdit(); if (gal) closeGallery(); else if (infoId) closeInfo(); } if (gal && e.key === "ArrowLeft") galStep(-1); if (gal && e.key === "ArrowRight") galStep(1); });
   F("form").addEventListener("submit", saveEdit);
@@ -553,8 +672,9 @@ if (typeof document !== "undefined") {
     store.set("grp." + day.id, id); renderDay(); if (tab === "map") renderMap();
     const L = $("#list"); L.classList.remove("in-l", "in-r"); void L.offsetWidth; L.classList.add(dir > 0 ? "in-r" : "in-l");
   }
+  $("#list").addEventListener("scroll", e => { const w = e.target; if (w.dataset && w.dataset.pbw) { const k = D.days[dayIx].id + "." + w.dataset.pbw; if (w.scrollLeft > 10) pbAt[k] = w.scrollLeft; else delete pbAt[k]; } }, true);
   let sx = null, sy = 0;
-  $("#list").addEventListener("touchstart", e => { if (e.target.closest(".grip")) { sx = null; return; } sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
+  $("#list").addEventListener("touchstart", e => { if (e.target.closest(".grip,.pbs")) { sx = null; return; } sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
   $("#list").addEventListener("touchend", e => {
     if (sx == null) return; const day = D.days[dayIx]; if (!day.groups) return;
     const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy; sx = null;
