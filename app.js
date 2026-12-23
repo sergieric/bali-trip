@@ -162,7 +162,9 @@ if (typeof document !== "undefined") {
     cloud: "M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9z",
     fog: "M4 14.9A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.24M16 17H7M17 21H9",
     rain: "M4 14.9A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.24M16 14v6M8 14v6M12 16v6",
-    storm: "M6 16.33A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 .5 8.97M13 12l-3 5h4l-3 5"
+    storm: "M6 16.33A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 .5 8.97M13 12l-3 5h4l-3 5",
+    wash: "M5 2h14a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm7 6a5 5 0 1 0 0 10 5 5 0 0 0 0-10zm0 10a2.5 2.5 0 0 0 0-5 2.5 2.5 0 0 1 0-5M7 5.5h.01M10 5.5h.01",
+    vote: "M9 12l2 2 4-4M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"
   };
   const I = (n, c) => `<svg class="i${c ? " " + c : ""}" viewBox="0 0 24 24" aria-hidden="true"><path d="${P[n]}"/></svg>`;
   const WX = c => c === 0 ? "sun" : c <= 2 ? "cloudsun" : c === 3 ? "cloud" : c <= 48 ? "fog" : c <= 82 ? "rain" : "storm";
@@ -245,6 +247,163 @@ if (typeof document !== "undefined") {
     if (b.dataset.ok) { const L = store.get("items.contacts") || []; L.splice(+b.dataset.ctdel, 1); store.set("items.contacts", L); renderContacts(); }
     else { b.dataset.ok = 1; b.textContent = "Remove?"; setTimeout(() => { if (b.isConnected) { delete b.dataset.ok; b.textContent = "×"; } }, 3000); }
   });
+
+  // ----- account identity (from signed-in session, never hardcoded) -----
+  function authInfo() {
+    const a = store.get("ms.auth") || {}, l = store.get("ms.list") || {};
+    const names = (Array.isArray(l.names) && l.names.length ? l.names : Array.isArray(a.names) && a.names.length ? a.names : ["Account 1", "Account 2", "Account 3"]).slice(0, 3);
+    const me = typeof a.me === "number" && a.me >= 0 && a.me < 3 ? a.me : 0;
+    return { me, names, nm: i => names[i] || ("#" + (i + 1)) };
+  }
+
+  // ----- shared custom places from Google Maps search (items.places) -----
+  const BASE_PLACES = new Set(Object.keys(D.places));
+  function nearestReg(la, lo) {
+    let best = REG[0] || "s", bd = 1e9;
+    for (const k of BASE_PLACES) {
+      const q = D.places[k]; if (!q || !q[3]) continue;
+      const d = (q[1] - la) ** 2 + (q[2] - lo) ** 2;
+      if (d < bd) { bd = d; best = q[3]; }
+    }
+    return best;
+  }
+  function syncCustomPlaces() {
+    const custom = store.get("items.places") || {};
+    for (const k in custom) {
+      const v = custom[k];
+      if (Array.isArray(v) && v.length >= 3 && typeof v[1] === "number" && typeof v[2] === "number") {
+        D.places[k] = [String(v[0] || "Place"), v[1], v[2], v[3] || nearestReg(v[1], v[2]), 1];
+      }
+    }
+  }
+  syncCustomPlaces();
+
+  // ----- Trip Info: Recommended Pickup & Delivery Laundry by Area -----
+  const LAUNDRY = [
+    {
+      area: "Seminyak", rating: "5.0 Google",
+      name: "Lavare Eco Laundry",
+      sub: "Free pickup Seminyak, Petitenget & Kerobokan · +62 821-4119-686",
+      rev: "1 mesin khusus 1 pelanggan (tidak dicampur orang lain), deterjen eco lembut untuk pakaian liburan, tersedia layanan next-day & 3-hour express. Admin WA aktif 24/7.",
+      tel: "+628214119686",
+      wa: "https://wa.me/628214119686?text=Halo%20Lavare%20Laundry%2C%20mau%20request%20pickup%20laundry%20di%20Seminyak",
+      maps: "https://www.google.com/maps/search/?api=1&query=Lavare+Eco+Laundry+Bali",
+      web: "https://lavareecolaundry.com/"
+    },
+    {
+      area: "Kuta", rating: "4.8 Google (150+ ulasan)",
+      name: "Laundry Moms Kuta",
+      sub: "Jl. Kartika Plaza No. 9, Kuta · +62 812-3902-4525",
+      rev: "Favorit keluarga & traveler di Kuta, Tuban & Legian. Tanpa minimal kg, timbangan difoto dulu ke WA sebelum dicuci (transparan), free antar-jemput resepsionis hotel, ada express 3-6 jam (~Rp35rb/kg).",
+      tel: "+6281239024525",
+      wa: "https://wa.me/6281239024525?text=Halo%20Laundry%20Moms%20Kuta%2C%20mau%20request%20pickup%20laundry%20di%20Kuta",
+      maps: "https://www.google.com/maps/search/?api=1&query=Laundry+Moms+Kuta+Jl+Kartika+Plaza+No+9",
+      web: "https://laundrymomskuta.com/"
+    },
+    {
+      area: "Canggu", rating: "4.9 Google",
+      name: "Libra Laundry Canggu",
+      sub: "Jl. Raya Canggu No. 333x, Canggu · +62 823-1475-3013",
+      rev: "Setiap potong pakaian dihitung & difoto satu-satu saat diterima agar tidak ada yang terselip, mesin cuci terpisah per customer, free pickup radius 6 km (Canggu, Berawa, Batu Bolong, Pererenan), tersedia express 3 jam & same-day 7 jam.",
+      tel: "+6282314753013",
+      wa: "https://wa.me/6282314753013?text=Halo%20Libra%20Laundry%2C%20mau%20request%20pickup%20laundry%20di%20Canggu",
+      maps: "https://www.google.com/maps/search/?api=1&query=Libra+Laundry+Jl+Raya+Canggu+No+333x",
+      web: "https://libralaundry.com/"
+    }
+  ];
+  function renderLaundry() {
+    const box = $("#x-laundry"); if (!box) return;
+    box.innerHTML = `<h3>${I("wash")}Laundry · Antar Jemput</h3><p class="mnote" style="margin:0 0 4px">Semua menyediakan free pickup & delivery ke hotel/vila (kirim pin lokasi via WA).</p>` +
+      LAUNDRY.map(x => `<div class="ldsec"><div class="ldhd"><span class="ldar">${I("info")} ${esc(x.area)}</span><span class="ldrt">★ ${esc(x.rating)}</span></div><div class="ldnm">${esc(x.name)}</div><div class="ldad">${esc(x.sub)}</div><div class="ldrv"><b>Review:</b> ${esc(x.rev)}</div><div class="ldac"><a class="msp on" href="tel:${esc(x.tel)}">Call</a><a class="msp wa" href="${esc(x.wa)}" target="_blank" rel="noopener">WA Pickup</a><a class="msp" href="${esc(x.maps)}" target="_blank" rel="noopener">Maps</a><a class="msp" href="${esc(x.web)}" target="_blank" rel="noopener">Web</a></div></div>`).join("");
+  }
+
+  // ----- Food Pre-order (- / + qty per account) & Restaurant Picks Voting -----
+  // Each account writes only to its own shared keys (items.ord_0..2, items.vot_0..2) so 3 phones never overwrite each other!
+  // Custom added menu items live in items.madd.
+  const stopKey = (day, it) => day.id + "." + it.id;
+  const hasFoodMenu = it => !!(it && (it.t === "food" || (it.p && D.menus && D.menus[it.p])));
+  const hasRestoPicks = it => !!(it && it.sug && D.sug && (D.sug[it.sug] || []).length);
+
+  function menuCatalog(sk, it) {
+    const m = (it.p && D.menus && D.menus[it.p]) || {};
+    const pickSet = new Set(((m.picks || []).map(x => x.n)));
+    const kidName = m.kidPick && m.kidPick.n;
+    const tagOf = n => n === kidName ? "Kids" : pickSet.has(n) ? "My pick" : "";
+    const foods = [], drinks = [];
+    (m.food || []).forEach((x, i) => foods.push({ id: "f" + i, kind: "food", n: x.n, p: x.p, d: x.d || "", tag: tagOf(x.n) }));
+    (m.snack || []).forEach((x, i) => foods.push({ id: "s" + i, kind: "food", n: x.n, p: x.p, d: x.d || "", tag: tagOf(x.n) }));
+    (m.drink || []).forEach((x, i) => drinks.push({ id: "d" + i, kind: "drink", n: x.n, p: x.p, d: x.d || "", tag: tagOf(x.n) }));
+    const custom = ((store.get("items.madd") || {})[sk]) || [];
+    custom.forEach(c => {
+      if (!c || !c.id || !c.n) return;
+      const row = { id: c.id, kind: c.k === "drink" ? "drink" : "food", n: c.n, p: null, d: "", tag: "" };
+      if (row.kind === "drink") drinks.push(row); else foods.push(row);
+    });
+    return { foods, drinks, all: foods.concat(drinks), found: m.found !== false && (foods.length > 0 || drinks.length > 0) };
+  }
+
+  function orderStats(sk, it) {
+    const A = authInfo(), cat = menuCatalog(sk, it);
+    const perAcc = [0, 1, 2].map(i => ((store.get("items.ord_" + i) || {})[sk]) || {});
+    const foods = [], drinks = [];
+    let foodN = 0, drinkN = 0, totalRp = 0;
+    cat.all.forEach(item => {
+      const q = [0, 1, 2].map(i => Math.max(0, parseInt(perAcc[i][item.id], 10) || 0));
+      const sum = q[0] + q[1] + q[2];
+      if (sum > 0) {
+        if (typeof item.p === "number") totalRp += sum * item.p;
+        const who = [0, 1, 2].map(i => q[i] > 0 ? `${A.nm(i)} (${q[i]})` : "").filter(Boolean).join(", ");
+        const entry = { item, q, sum, who };
+        if (item.kind === "drink") { drinks.push(entry); drinkN += sum; }
+        else { foods.push(entry); foodN += sum; }
+      }
+    });
+    return { A, cat, perAcc, foods, drinks, foodN, drinkN, totalN: foodN + drinkN, totalRp };
+  }
+
+  function setDishQty(sk, dishId, delta) {
+    const { me } = authInfo(), key = "items.ord_" + me;
+    const all = Object.assign({}, store.get(key) || {});
+    const curStop = Object.assign({}, all[sk] || {});
+    const next = Math.max(0, Math.min(20, (parseInt(curStop[dishId], 10) || 0) + delta));
+    if (next > 0) curStop[dishId] = next; else delete curStop[dishId];
+    if (Object.keys(curStop).length) all[sk] = curStop; else delete all[sk];
+    if (Object.keys(all).length) store.set(key, all); else store.del(key);
+  }
+
+  function addCustomMenuItem(sk, kind, name) {
+    const clean = String(name || "").trim().slice(0, 70); if (!clean) return;
+    const id = "c" + Date.now().toString(36);
+    const all = Object.assign({}, store.get("items.madd") || {});
+    const list = (all[sk] || []).slice(0, 40);
+    list.push({ id, k: kind === "drink" ? "drink" : "food", n: clean });
+    all[sk] = list;
+    store.set("items.madd", all);
+    setDishQty(sk, id, 1);
+  }
+
+  function voteStats(sugKey) {
+    const A = authInfo(), L = (D.sug && D.sug[sugKey]) || [];
+    const perAcc = [0, 1, 2].map(i => ((store.get("items.vot_" + i) || {})[sugKey]) || []);
+    const rows = L.map((x, idx) => {
+      const voters = [0, 1, 2].filter(i => Array.isArray(perAcc[i]) && perAcc[i].includes(idx));
+      return { x, idx, voters, n: voters.length, my: voters.includes(A.me) };
+    });
+    const maxN = Math.max(0, ...rows.map(r => r.n));
+    const totalVotes = rows.reduce((a, r) => a + r.n, 0);
+    const lead = maxN > 0 ? rows.find(r => r.n === maxN) : null;
+    return { A, rows, maxN, totalVotes, lead };
+  }
+
+  function togglePickVote(sugKey, idx) {
+    const { me } = authInfo(), key = "items.vot_" + me;
+    const all = Object.assign({}, store.get(key) || {});
+    const cur = Array.isArray(all[sugKey]) ? all[sugKey].slice() : [];
+    const p = cur.indexOf(idx);
+    if (p >= 0) cur.splice(p, 1); else cur.push(idx);
+    if (cur.length) all[sugKey] = cur; else delete all[sugKey];
+    if (Object.keys(all).length) store.set(key, all); else store.del(key);
+  }
 
   function renderTrip() {
     const now = Date.now(), dayMs = 864e5, start = DAY0 - 7 * 36e5, n = D.days.length;
@@ -354,7 +513,7 @@ if (typeof document !== "undefined") {
       <div class="bd">
         <div class="tt"><b>${esc(it.title)}</b></div>
         ${place ? `<div class="sub">${esc(place)}</div>` : ""}
-        <div class="ch"><span class="c k-${cat}">${I(cat === "snack" ? "snack" : it.t)}${LABEL[cat]}</span>${it.kid ? `<span class="c">${I("kids")}Kids friendly</span>` : ""}${wx && !(out && rain && rain.p >= RAIN) ? `<span class="c">${I(wx.i)}${wx.p}%</span>` : ""}${it.d ? `<span class="c">${I("clock")}${dur(it.d)}</span>` : ""}${it.sug ? `<span class="c sg">${(D.sug[it.sug] || []).length} picks</span>` : ""}${it.by ? `<span class="c by">${I("user")}${esc(it.by)}</span>` : ""}${L2.length && !out ? `<button class="c pbl" data-pb="${esc(it.id)}">${I("rain")}Plan B</button>` : ""}${it.pb ? `<span class="c pbl">Plan B</span><button class="c pbu" data-pbu="${esc(it.id)}">Undo</button>` : ""}</div>
+        <div class="ch"><span class="c k-${cat}">${I(cat === "snack" ? "snack" : it.t)}${LABEL[cat]}</span>${it.kid ? `<span class="c">${I("kids")}Kids friendly</span>` : ""}${wx && !(out && rain && rain.p >= RAIN) ? `<span class="c">${I(wx.i)}${wx.p}%</span>` : ""}${it.d ? `<span class="c">${I("clock")}${dur(it.d)}</span>` : ""}${it.sug ? (() => { const vs = voteStats(it.sug); return `<span class="c sg">${(D.sug[it.sug] || []).length} picks${vs.totalVotes ? " · " + vs.totalVotes + " vote" : ""}</span>`; })() : ""}${hasFoodMenu(it) ? (() => { const os = orderStats(stopKey(day, it), it); return os.totalN ? `<span class="c sg">${os.totalN} ordered</span>` : ""; })() : ""}${it.by ? `<span class="c by">${I("user")}${esc(it.by)}</span>` : ""}${L2.length && !out ? `<button class="c pbl" data-pb="${esc(it.id)}">${I("rain")}Plan B</button>` : ""}${it.pb ? `<span class="c pbl">Plan B</span><button class="c pbu" data-pbu="${esc(it.id)}">Undo</button>` : ""}</div>
         ${it.pb ? `<p class="nt">Ganti dari ${esc(it.pb.o.title)}</p>` : ""}
         ${out && rain && rain.p >= RAIN ? `<p class="nt rn">${I("rain")}Hujan ${rain.p}% sekitar jam ${fmt(rain.h * 60)}</p>` : ""}
         ${it.note ? `<p class="nt">${esc(it.note)}</p>` : ""}
@@ -439,9 +598,22 @@ if (typeof document !== "undefined") {
     const hr = rainOf(r), w = it.p ? wxFor(it.p, dayIx) : null, tp = Q && D.temp && D.temp[Q[3]] && D.temp[Q[3]][dayIx];
     const dk = it.dk || it.p;
     infoId = id;
+    const sk = stopKey(day, it);
+    let topFoodBtns = "";
+    if (hasRestoPicks(it)) {
+      const vs = voteStats(it.sug);
+      const sub = vs.lead ? `Unggul: ${vs.lead.x.name} (${vs.lead.n} vote)` : `${vs.rows.length} pilihan tempat — tap untuk vote`;
+      topFoodBtns += `<button type="button" class="pfb" data-openpick="vote" data-id="${esc(it.id)}"><span class="pfi">${I("vote")}</span><span class="pft"><b>Vote restaurant</b><span>${esc(sub)}</span></span><span class="pfp">${vs.totalVotes ? vs.totalVotes + " vote ›" : "Vote ›"}</span></button>`;
+    }
+    if (hasFoodMenu(it)) {
+      const os = orderStats(sk, it);
+      const sub = os.totalN ? `${os.foodN} makanan · ${os.drinkN} minuman dipilih` : "Pilih menu dulu dari HP sebelum sampai";
+      topFoodBtns += `<button type="button" class="pfb" data-openpick="food" data-id="${esc(it.id)}"><span class="pfi">${I("food")}</span><span class="pft"><b>Pick your food</b><span>${esc(sub)}</span></span><span class="pfp">${os.totalN ? os.totalN + " item ›" : "Open ›"}</span></button>`;
+    }
     F("info").querySelector(".in").innerHTML = `<div class="gh"><span class="c k-${cat}">${I(cat === "snack" ? "snack" : it.t)}${LABEL[cat]}</span><button class="ix btn" aria-label="Close">${I("x")}</button></div>
       <h3>${esc(it.title)}</h3>
       <p class="when"><b>${fmt(r.start)}${it.d ? " to " + fmt(r.end) : ""}</b>${Q ? ` · ${esc(Q[0])}` : ""}</p>
+      ${topFoodBtns}
       ${w || tp ? `<div class="wx">${w ? `${I(w.i)}<span>${hr ? hr.p : w.p}% rain</span>` : ""}${tp ? `<span>${Math.round(tp[1])} to ${Math.round(tp[0])}°C</span>` : ""}</div>` : ""}
       ${it.note ? `<p>${esc(it.note)}</p>` : ""}
       ${detHtml(dk)}${Q && Q[3] === "k" ? detHtml(D.regionDet && D.regionDet.k) : ""}
@@ -452,6 +624,75 @@ if (typeof document !== "undefined") {
   }
   function closeInfo() { F("info").hidden = true; infoId = null; }
 
+  let pickState = null; // { id, mode: "food" | "vote" }
+  function openPick(id, mode) {
+    const day = D.days[dayIx], it = getItems(day).find(x => x.id === id); if (!it) return;
+    pickState = { id, mode };
+    drawPick();
+    F("pick").hidden = false;
+  }
+  function closePick() { F("pick").hidden = true; pickState = null; }
+
+  function drawDishRow(m, os) {
+    const me = os.A.me, myQty = Math.max(0, parseInt((os.perAcc[me] || {})[m.id], 10) || 0);
+    const tags = [0, 1, 2].map(i => {
+      const q = Math.max(0, parseInt((os.perAcc[i] || {})[m.id], 10) || 0);
+      return q > 0 ? `<span class="vtag${i === me ? " me" : ""}">${esc(os.A.nm(i))} ${q}</span>` : "";
+    }).filter(Boolean).join(" ");
+    return `<div class="prow"><div style="min-width:0;flex:1"><div style="font-size:13.5px;font-weight:600;color:var(--ink)">${esc(m.n)}${m.tag ? `<span class="ptag">${esc(m.tag)}</span>` : ""}</div><div class="pmeta"><span>${m.p == null ? "Custom" : rp(m.p)}</span>${tags ? `<span>·</span>${tags}` : ""}</div></div><div class="qbox${myQty > 0 ? " on" : ""}"><button type="button" class="qbtn" data-q="${esc(m.id)}" data-d="-1"${myQty === 0 ? " disabled" : ""} aria-label="Kurangi">−</button><span class="qnum">${myQty}</span><button type="button" class="qbtn pl" data-q="${esc(m.id)}" data-d="1" aria-label="Tambah">+</button></div></div>`;
+  }
+
+  function drawPick() {
+    if (!pickState) return;
+    const day = D.days[dayIx], it = getItems(day).find(x => x.id === pickState.id); if (!it) return closePick();
+    const sk = stopKey(day, it), Q = it.p && D.places[it.p];
+    if (pickState.mode === "vote" && hasRestoPicks(it)) {
+      const vs = voteStats(it.sug);
+      F("pick").querySelector(".in").innerHTML = `<div class="gh"><span class="c k-food">${I("vote")}Vote · ${esc(vs.A.nm(vs.A.me))}</span><button type="button" class="px btn" aria-label="Close">${I("x")}</button></div>
+        <h3>Vote restaurant</h3>
+        <p class="when">${esc(it.title)} · pilih dari HP masing-masing</p>
+        <div>${vs.rows.map(r => {
+          const isLead = vs.maxN > 0 && r.n === vs.maxN;
+          const names = r.voters.map(i => `<span class="vtag${i === vs.A.me ? " me" : ""}">${esc(vs.A.nm(i))}</span>`).join(" ");
+          return `<div class="vcrd${isLead ? " lead" : ""}"><div class="pk-h" style="align-items:flex-start"><div style="min-width:0;flex:1"><b>${r.idx + 1}. ${esc(r.x.name)}</b>${isLead ? `<span class="ptag" style="background:var(--hl);color:var(--acc2)">Unggul</span>` : ""}<p style="margin:3px 0;font-size:12.5px;color:var(--mute)">${esc(r.x.why || "")}</p><div class="pk-m">${r.x.area ? `<span>${esc(r.x.area)}</span>` : ""}${r.x.price ? `<span>${esc(r.x.price)}</span>` : ""}<a href="${mapsAt(r.x.lat, r.x.lng)}" target="_blank" rel="noopener">Maps</a></div></div><button type="button" class="vbtn${r.my ? " on" : ""}" data-vpick="${r.idx}">${r.my ? "✓ Vote" : "+ Vote"} · <i>${r.n}</i></button></div>${names ? `<div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:7px">${names}</div>` : ""}</div>`;
+        }).join("")}</div>`;
+      return;
+    }
+
+    const os = orderStats(sk, it);
+    const recapBtn = !os.totalN
+      ? `<button type="button" class="ordb" data-openrecap="1"><div class="ordh"><b>Rekap Pesanan Meja</b><em style="color:var(--mute);font-weight:500">Kosong</em></div><div class="ords"><span style="color:var(--mute)">Tekan + pada makanan atau minuman di bawah.</span></div></button>`
+      : `<button type="button" class="ordb" data-openrecap="1"><div class="ordh"><b>Rekap Pesanan Meja</b><em>Lihat daftar besar ›</em></div><div class="ords"><span>${os.foodN} Makanan · ${os.drinkN} Minuman</span><i>${os.totalRp ? "Est. " + rp(os.totalRp) : ""}</i></div></button>`;
+
+    F("pick").querySelector(".in").innerHTML = `<div class="gh"><span class="c k-food">${I("food")}${esc(os.A.nm(os.A.me))}</span><button type="button" class="px btn" aria-label="Close">${I("x")}</button></div>
+      <h3>Pick your food</h3>
+      <p class="when">${esc(Q ? Q[0] : it.title)} · pesan dulu dari HP</p>
+      ${recapBtn}
+      <div class="psec"><div class="psech"><b style="color:var(--food)">Makanan</b><span>Porsi ${esc(os.A.nm(os.A.me))}</span></div>${os.cat.foods.length ? os.cat.foods.map(m => drawDishRow(m, os)).join("") : `<p class="mnote" style="margin:4px 0">Belum ada daftar makanan. Tambahkan di kolom bawah.</p>`}</div>
+      <div class="psec"><div class="psech"><b style="color:var(--spot)">Minuman</b><span>Porsi ${esc(os.A.nm(os.A.me))}</span></div>${os.cat.drinks.length ? os.cat.drinks.map(m => drawDishRow(m, os)).join("") : `<p class="mnote" style="margin:4px 0">Belum ada daftar minuman. Tambahkan di kolom bawah.</p>`}</div>
+      <form class="pcust" id="f-pcust"><select name="k" aria-label="Jenis"><option value="food">Makanan</option><option value="drink">Minuman</option></select><input name="n" type="text" maxlength="70" placeholder="Tulis menu tambahan…" required><button type="submit" class="msp on" style="flex:none">+</button></form>`;
+  }
+
+  function openRecap() {
+    if (!pickState) return;
+    drawRecap();
+    F("recap").hidden = false;
+  }
+  function closeRecap() { F("recap").hidden = true; }
+  function drawRecap() {
+    if (!pickState) return;
+    const day = D.days[dayIx], it = getItems(day).find(x => x.id === pickState.id); if (!it) return closeRecap();
+    const os = orderStats(stopKey(day, it), it), Q = it.p && D.places[it.p];
+    const grp = (title, col, L, cnt) => `<div class="rcgrp"><div class="psech" style="margin-bottom:6px"><b style="font-size:14px;color:${col}">${title}</b><span>${cnt ? "Total " + cnt + " porsi" : "Belum ada"}</span></div>${L.map(e => `<div class="rcline"><div style="min-width:0;flex:1"><div style="font-size:15px;font-weight:600;line-height:1.3">${esc(e.item.n)}</div><div style="font-size:12px;color:var(--mute);margin-top:2px">${esc(e.who)}${typeof e.item.p === "number" ? " · @" + rp(e.item.p) : ""}</div></div><span class="rcqty">${e.sum}×</span></div>`).join("")}</div>`;
+    F("recap").querySelector(".in").innerHTML = `<div class="gh"><span class="c k-food">${I("food")}Tunjukkan ke Pelayan</span><button type="button" class="rx btn" aria-label="Close">${I("x")}</button></div>
+      <h3>Rekap Pesanan Meja</h3>
+      <p class="when">${esc(Q ? Q[0] : it.title)} · Semua akun</p>
+      ${grp("Makanan", "var(--food)", os.foods, os.foodN)}
+      ${grp("Minuman", "var(--spot)", os.drinks, os.drinkN)}
+      ${os.totalRp ? `<div style="display:flex;justify-content:space-between;align-items:baseline;margin-top:12px;padding-top:10px;border-top:1.5px dashed var(--line)"><span style="font-size:13px;color:var(--mute)">Estimasi total (belum tax/service)</span><b style="font-size:17px;font-weight:700">${rp(os.totalRp)}</b></div>` : ""}
+      <div style="margin-top:14px"><button type="button" class="btn big rx" style="margin:0">Kembali ke Menu</button></div>`;
+  }
+
   function currentOrder() { return [...document.querySelectorAll("#list .item")].map(e => e.dataset.id); }
   function saveOrder(ids) {
     const day = D.days[dayIx], items = getItems(day), slots = [];
@@ -461,22 +702,137 @@ if (typeof document !== "undefined") {
     saveItems(day, out);
   }
 
-  // edit sheet
-  let editId = null, delArmed = false;
+  // edit sheet + Google Maps place search / link paste
+  let editId = null, delArmed = false, mpHits = [], mpTimer = null, mpSeq = 0;
   const F = id => document.getElementById(id);
   function fillPlaces() {
+    syncCustomPlaces();
     const opts = Object.keys(D.places).map(k => [k, D.places[k][0]]).sort((a, b) => a[1].localeCompare(b[1]));
     F("f-place").innerHTML = `<option value="">No place (no travel time)</option>` + opts.map(o => `<option value="${o[0]}">${esc(o[1])}</option>`).join("");
   }
+  function prevStopPlace() {
+    const day = D.days[dayIx], items = viewItems(day);
+    if (editId) {
+      const idx = items.findIndex(x => x.id === editId);
+      for (let i = idx - 1; i >= 0; i--) if (items[i].p && D.places[items[i].p]) return items[i].p;
+      return day.from;
+    }
+    const endIdx = items.length && items[items.length - 1].lock ? items.length - 2 : items.length - 1;
+    for (let i = endIdx; i >= 0; i--) if (items[i].p && D.places[items[i].p]) return items[i].p;
+    return day.from;
+  }
+  function showPlaceLeg(pKey) {
+    const el = F("f-mleg"); if (!el) return;
+    if (!pKey || !D.places[pKey]) { el.hidden = true; el.innerHTML = ""; return; }
+    const day = D.days[dayIx], prev = prevStopPlace(), L = prev ? leg(prev, pKey, day.car) : null;
+    if (!L) { el.hidden = false; el.innerHTML = `${I("info")}<span>Lokasi tersimpan di peta (${D.places[pKey][1].toFixed(4)}, ${D.places[pKey][2].toFixed(4)})</span>`; return; }
+    const fr = fare(L);
+    el.hidden = false;
+    el.innerHTML = `${I(L.mode)}<span>~${dur(L.plan)} (${km1(L.km)} km) dari ${esc(D.places[prev][0])}${fr ? " · Grab " + rpk(fr) : ""}</span>`;
+  }
+  function resetMapsBox() {
+    mpHits = []; clearTimeout(mpTimer); mpSeq++;
+    if (F("f-mq")) F("f-mq").value = "";
+    if (F("mp-st")) F("mp-st").textContent = "";
+    if (F("f-mres")) { F("f-mres").hidden = true; F("f-mres").innerHTML = ""; }
+    if (F("f-mleg")) { F("f-mleg").hidden = true; F("f-mleg").innerHTML = ""; }
+  }
+  async function searchMaps(now) {
+    const q = (F("f-mq") && F("f-mq").value || "").trim();
+    const st = F("mp-st"), box = F("f-mres"); if (!box) return;
+    if (!q || q.length < 2) { box.hidden = true; box.innerHTML = ""; if (st) st.textContent = ""; return; }
+    const seq = ++mpSeq;
+    const isUrl = /^https?:\/\//i.test(q) || /^(maps\.app\.goo\.gl|goo\.gl\/maps|(www\.)?google\.[a-z.]+\/maps)\//i.test(q);
+    if (st) st.textContent = isUrl ? "Membaca link Maps…" : "Mencari…";
+    const out = [];
+    // 1. Match existing Bali Trip places locally first (instant & offline-ready)
+    if (!isUrl) {
+      const ql = q.toLowerCase();
+      Object.keys(D.places).forEach(k => {
+        const P0 = D.places[k];
+        if (P0 && String(P0[0]).toLowerCase().includes(ql)) out.push({ key: k, name: P0[0], area: "Sudah ada di daftar tempat", lat: P0[1], lng: P0[2], cat: D.menus && D.menus[k] ? "food" : "spot" });
+      });
+    }
+    // 2. Query backend findPlace (handles Google Maps shortlinks + Bali OSM/Photon search)
+    let remoteDone = false;
+    if (window.TRIP && TRIP.api) {
+      const r = await TRIP.api({ api: "findPlace", q });
+      if (seq !== mpSeq) return;
+      if (r && r.ok && r.result && Array.isArray(r.result.places)) {
+        remoteDone = true;
+        r.result.places.forEach(p => {
+          if (!out.some(e => e.name.toLowerCase() === String(p.name).toLowerCase() && Math.hypot(e.lat - p.lat, e.lng - p.lng) < 0.003)) out.push(p);
+        });
+      } else if (isUrl && r && !r.ok) {
+        if (st) st.textContent = r.error || "Link tidak terbaca.";
+      }
+    }
+    // 3. Direct Photon fallback for text queries if offline from backend or dev mode
+    if (!remoteDone && !isUrl) {
+      try {
+        const pr = await fetch("https://photon.komoot.io/api/?q=" + encodeURIComponent(q) + "&lat=-8.58&lon=115.22&bbox=114.4,-8.92,115.75,-8.05&limit=6");
+        if (seq !== mpSeq) return;
+        if (pr.ok) {
+          const pj = await pr.json();
+          (pj.features || []).forEach(f => {
+            const p = f.properties || {}, g = (f.geometry || {}).coordinates || [], la = +g[1], lo = +g[0];
+            if (!p.name || isNaN(la) || isNaN(lo) || la < -9 || la > -8 || lo < 114.3 || lo > 115.8) return;
+            const t = (p.osm_key + " " + p.osm_value + " " + p.name).toLowerCase();
+            const cat = /cafe|coffee|bakery|gelato|ice_cream|dessert|kopi/.test(t) ? "snack" : /restaurant|fast_food|bar|warung|resto|seafood/.test(t) ? "food" : /hotel|resort|villa|hostel/.test(t) ? "stay" : /park|zoo|spa|massage|surf|atv/.test(t) ? "act" : "spot";
+            const area = [p.street, p.district || p.city, p.county].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(", ") || "Bali";
+            if (!out.some(e => e.name.toLowerCase() === p.name.toLowerCase() && Math.hypot(e.lat - la, e.lng - lo) < 0.003)) out.push({ name: p.name, area, lat: +la.toFixed(6), lng: +lo.toFixed(6), cat });
+          });
+        }
+      } catch (e) {}
+    }
+    if (seq !== mpSeq) return;
+    mpHits = out.slice(0, 6);
+    if (!mpHits.length) {
+      if (st && !isUrl) st.textContent = "Tidak ketemu — coba kata lain / paste link Maps";
+      box.hidden = true; box.innerHTML = ""; return;
+    }
+    if (st) st.textContent = mpHits.length + " hasil";
+    box.hidden = false;
+    box.innerHTML = mpHits.map((p, i) => `<button type="button" class="mpit" data-mpix="${i}"><div style="min-width:0;flex:1"><b>${esc(p.name)} <span class="c k-${esc(p.cat || "spot")}" style="padding:1px 7px;font-size:10.5px;margin-left:3px">${esc(LABEL[p.cat] || "Spot")}</span></b><small>${esc(p.area || "Bali")}</small></div><span style="font-size:12px;font-weight:700;color:var(--acc);flex:none">Pilih</span></button>`).join("");
+    if (isUrl && mpHits.length === 1 && now) pickMapsHit(0);
+  }
+  function pickMapsHit(idx) {
+    const p = mpHits[idx]; if (!p) return;
+    let key = p.key;
+    if (!key) {
+      // Reuse existing place if coordinates & name match closely, otherwise register shared custom place
+      key = Object.keys(D.places).find(k => D.places[k][0].toLowerCase() === p.name.toLowerCase() && Math.hypot(D.places[k][1] - p.lat, D.places[k][2] - p.lng) < 0.003);
+      if (!key) {
+        key = "m_" + Math.abs(Math.round(p.lat * 1e4)) + "_" + Math.abs(Math.round(p.lng * 1e4));
+        const reg = nearestReg(p.lat, p.lng);
+        const all = Object.assign({}, store.get("items.places") || {});
+        all[key] = [p.name.slice(0, 70), +p.lat.toFixed(6), +p.lng.toFixed(6), reg];
+        store.set("items.places", all);
+        fillPlaces();
+      }
+    }
+    // Auto-fill fields, while keeping every single field (Name, Category, Duration, etc.) 100% editable by user!
+    F("f-title").value = p.name;
+    if (p.cat && LABEL[p.cat]) F("f-cat").value = p.cat;
+    if (!editId) F("f-dur").value = p.cat === "food" ? 90 : p.cat === "snack" ? 45 : p.cat === "act" ? 120 : 60;
+    F("f-place").value = key;
+    document.querySelectorAll("#f-mres .mpit").forEach((b, i) => b.classList.toggle("on", i === idx));
+    showPlaceLeg(key);
+  }
+
   function openEdit(id) {
-    const day = D.days[dayIx], items = getItems(day), it = items.find(x => x.id === id) || { t: "spot", title: "", p: "", d: 60 };
+    fillPlaces();
+    resetMapsBox();
+    const day = D.days[dayIx], items = getItems(day), it = items.find(x => x.id === id) || { t: "food", title: "", p: "", d: 60 };
     editId = id; delArmed = false;
     F("e-title").textContent = id ? "Edit stop" : "Add stop";
     F("f-title").value = it.title || ""; F("f-cat").value = it.snack ? "snack" : it.t; F("f-place").value = it.p || "";
     F("f-dur").value = it.d == null ? 60 : it.d; F("f-fix").value = it.fix || ""; F("f-by").value = it.by || "";
     F("f-note").value = it.note || ""; F("f-kid").checked = !!it.kid; F("f-out").checked = !!it.out;
     F("f-del").hidden = !id || !!it.lock; F("f-del").textContent = "Delete";
-    F("edit").hidden = false; F("f-title").focus();
+    if (it.p) showPlaceLeg(it.p);
+    F("edit").hidden = false;
+    if (!id && F("f-mq")) F("f-mq").focus(); else F("f-title").focus();
   }
   function closeEdit() { F("edit").hidden = true; editId = null; }
   function saveEdit(e) {
@@ -643,6 +999,26 @@ if (typeof document !== "undefined") {
     }
     const pen = e.target.closest("#list .pen");
     if (pen) { openEdit(pen.closest(".item").dataset.id); return; }
+    const op = e.target.closest("[data-openpick]");
+    if (op) { openPick(op.dataset.id, op.dataset.openpick); return; }
+    if (e.target.closest("#pick .px") || e.target.id === "pick") { closePick(); return; }
+    if (e.target.closest("[data-openrecap]")) { openRecap(); return; }
+    if (e.target.closest("#recap .rx") || e.target.id === "recap") { closeRecap(); return; }
+    const qb = e.target.closest("[data-q]");
+    if (qb && pickState) {
+      const day = D.days[dayIx], it = getItems(day).find(x => x.id === pickState.id);
+      if (it) { setDishQty(stopKey(day, it), qb.dataset.q, +qb.dataset.d); buzz(); drawPick(); if (!F("recap").hidden) drawRecap(); if (infoId === it.id) openInfo(it.id); renderDay(); }
+      return;
+    }
+    const vb = e.target.closest("[data-vpick]");
+    if (vb && pickState) {
+      const day = D.days[dayIx], it = getItems(day).find(x => x.id === pickState.id);
+      if (it && it.sug) { togglePickVote(it.sug, +vb.dataset.vpick); buzz(); drawPick(); if (infoId === it.id) openInfo(it.id); renderDay(); }
+      return;
+    }
+    if (e.target.id === "f-mgo") { searchMaps(true); return; }
+    const mp = e.target.closest("[data-mpix]");
+    if (mp) { pickMapsHit(+mp.dataset.mpix); return; }
     const ed = e.target.closest("[data-edit]");
     if (ed) { closeInfo(); openEdit(ed.dataset.edit); return; }
     if (e.target.closest("#info .ix") || e.target.id === "info") { closeInfo(); return; }
@@ -656,8 +1032,21 @@ if (typeof document !== "undefined") {
     const cardEl = e.target.closest("#list .item");
     if (cardEl && !e.target.closest("button,a,.pbs")) { openInfo(cardEl.dataset.id); return; }
   });
-  document.addEventListener("keydown", e => { const pk = e.target.closest && e.target.closest(".pin"); if (pk && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); flashPlace(pk.dataset.p); return; } if (e.key === "Escape") { $("#sheet").hidden = true; closeEdit(); if (gal) closeGallery(); else if (infoId) closeInfo(); } if (gal && e.key === "ArrowLeft") galStep(-1); if (gal && e.key === "ArrowRight") galStep(1); });
+  document.addEventListener("keydown", e => { const pk = e.target.closest && e.target.closest(".pin"); if (pk && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); flashPlace(pk.dataset.p); return; } if (e.key === "Escape") { $("#sheet").hidden = true; closeEdit(); if (!F("recap").hidden) closeRecap(); else if (!F("pick").hidden) closePick(); else if (gal) closeGallery(); else if (infoId) closeInfo(); } if (gal && e.key === "ArrowLeft") galStep(-1); if (gal && e.key === "ArrowRight") galStep(1); });
   F("form").addEventListener("submit", saveEdit);
+  document.addEventListener("submit", e => {
+    if (e.target && e.target.id === "f-pcust" && pickState) {
+      e.preventDefault();
+      const day = D.days[dayIx], it = getItems(day).find(x => x.id === pickState.id);
+      if (it) { addCustomMenuItem(stopKey(day, it), e.target.k.value, e.target.n.value); drawPick(); if (infoId === it.id) openInfo(it.id); renderDay(); }
+    }
+  });
+  if (F("f-mq")) {
+    F("f-mq").addEventListener("input", () => { clearTimeout(mpTimer); mpTimer = setTimeout(() => searchMaps(false), 320); });
+    F("f-mq").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); clearTimeout(mpTimer); searchMaps(true); } });
+    F("f-mq").addEventListener("paste", () => { clearTimeout(mpTimer); mpTimer = setTimeout(() => searchMaps(true), 60); });
+  }
+  if (F("f-place")) F("f-place").addEventListener("change", () => showPlaceLeg(F("f-place").value));
   // haptic: Android vibrates; on iPhone the tap on a label tied to a switch checkbox gives a light tick (iOS 18+), nothing else works there
   const hapL = (() => { const l = document.createElement("label"), c = document.createElement("input"); c.type = "checkbox"; c.setAttribute("switch", ""); l.appendChild(c); l.setAttribute("aria-hidden", "true"); l.className = "hap"; document.body.appendChild(l); return l; })();
   function buzz() { try { if (navigator.vibrate) navigator.vibrate(8); else hapL.click(); } catch (e) { } }
@@ -688,8 +1077,8 @@ if (typeof document !== "undefined") {
   fillPlaces();
 
   useWx(store.get("wx"));
-  renderTrip(); renderDates(); renderDay(); renderCredits(); renderContacts(); show(tab);
-  window.APP = { refresh() { renderDates(); renderDay(); if (tab === "map") renderMap(); if (!$("#x-contacts .ctadd[open]")) renderContacts(); } };
+  renderTrip(); renderDates(); renderDay(); renderCredits(); renderContacts(); renderLaundry(); show(tab);
+  window.APP = { refresh() { fillPlaces(); renderDates(); renderDay(); if (tab === "map") renderMap(); if (!$("#x-contacts .ctadd[open]")) renderContacts(); if (infoId && !F("info").hidden) openInfo(infoId); if (pickState && !F("pick").hidden && !(document.activeElement && document.activeElement.closest("#f-pcust"))) drawPick(); if (pickState && !F("recap").hidden) drawRecap(); } };
   freshWx(); setInterval(freshWx, 6e5); document.addEventListener("visibilitychange", freshWx); addEventListener("online", freshWx);
   window.addEventListener("load", initSort);
 }

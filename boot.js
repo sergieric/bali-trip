@@ -151,7 +151,7 @@
   });
 
   if ("serviceWorker" in navigator && location.protocol === "https:" || location.hostname === "127.0.0.1") navigator.serviceWorker && navigator.serviceWorker.register("sw.js").catch(() => {});
-  window.TRIP = { pull, push, signOut, pic };
+  window.TRIP = { pull, push, signOut, pic, api };
   if (!URL_) { showSignin("This copy is not set up yet."); $("si-go").disabled = true; return; }
   if (trip && trip.data && auth) { start(); }
   else if (auth) { fetchTrip().then(ok => ok ? start() : showSignin("Could not load the trip. Check the signal and try again.")); }

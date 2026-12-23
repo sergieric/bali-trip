@@ -1,6 +1,6 @@
 // Swipe down closes any window that slides up from the bottom. The Close buttons keep working.
 (function () {
-  const CLOSE = { sheet: "#close", info: ".ix", gal: ".gx", edit: "#f-cancel", msb: ".gx", mscat: ".gx", msf: null };
+  const CLOSE = { sheet: "#close", info: ".ix", gal: ".gx", edit: "#f-cancel", pick: ".px", recap: ".rx", msb: ".gx", mscat: ".gx", msf: null };
   const $ = id => document.getElementById(id);
   let d = null; // the drag in progress
   const dirty = {}, asked = {};
