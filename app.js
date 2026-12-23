@@ -395,6 +395,15 @@ if (typeof document !== "undefined") {
   const stopKey = (day, it) => day.id + "." + it.id;
   // orders are kept per restaurant where there is a choice
   const orderKey = (day, it) => { const o = winner(it); return stopKey(day, it) + (o ? "@" + optId(o) : ""); };
+  // what a sheet is about: the stop as it stands, or one of its options (oid). Orders for an option live under stopKey@option.
+  // oid "" is the stop's own key, di another day.
+  function target(id, oid, di) {
+    const day = D.days[di == null ? dayIx : di], raw = getItems(day).find(x => x.id === id); if (!raw) return null;
+    if (oid == null) { const it = chosen(raw); return { day, raw, it, sk: orderKey(day, it) }; }
+    if (oid === "") return { day, raw, it: { id, t: raw.t, p: raw.p }, sk: stopKey(day, raw) };
+    const o = optsOf(raw).find(x => optId(x) === oid); if (!o) return null;
+    return { day, raw, o, it: { id, t: raw.t, p: o.p, rest: o.name }, sk: stopKey(day, raw) + "@" + oid };
+  }
   const hasFoodMenu = it => !!(it && (it.t === "food" || (it.p && D.menus && D.menus[it.p])));
   const hasRestoPicks = it => !!optsOf(it).length;
   const menuOf = it => (choices(it) && winner(it) ? D.menus && D.menus[winner(it).p] : it.p && D.menus && D.menus[it.p]) || null;
@@ -500,12 +509,11 @@ if (typeof document !== "undefined") {
     const day = D.days[Math.round((Date.UTC(+m[3], m[2] - 1, +m[1]) - DAY0) / 864e5)]; if (!day) return null;
     let best = null;
     getItems(day).forEach(raw => {
-      const tries = choices(raw) ? choices(raw).map(o => ({ sk: stopKey(day, raw) + "@" + optId(o), names: [o.name, ((D.menus || {})[o.p] || {}).name], it: { id: raw.id, t: raw.t, p: o.p } }))
-        : hasFoodMenu(raw) ? [{ sk: stopKey(day, raw), names: [((D.menus || {})[raw.p] || {}).name, (D.places[raw.p] || [])[0], raw.title], it: raw }] : [];
+      const tries = optsOf(raw).map(o => ({ sk: stopKey(day, raw) + "@" + optId(o), names: [o.name, ((D.menus || {})[o.p] || {}).name], it: { id: raw.id, t: raw.t, p: o.p } }))
+        .concat(!choices(raw) && hasFoodMenu(raw) ? [{ sk: stopKey(day, raw), names: [((D.menus || {})[raw.p] || {}).name, (D.places[raw.p] || [])[0], raw.title], it: raw }] : []);
       tries.forEach(c => {
         const name = c.names.find(n => n && samePlace(n, bill.merchant)); if (!name) return;
-        const it = c.it, menuIt = choices(raw) ? { id: it.id, p: it.p } : it; // the option's own menu, whatever leads the vote now
-        const os = orderStats(c.sk, menuIt), dishes = os.foods.concat(os.drinks).map(e => ({ n: e.item.n, q: e.q }));
+        const os = orderStats(c.sk, c.it), dishes = os.foods.concat(os.drinks).map(e => ({ n: e.item.n, q: e.q })); // the option's own menu, whatever leads the vote now
         if (!dishes.length) return;
         const res = suggestPicks(bill.items, dishes), hit = bill.items.filter((x, i) => x.price > 0 && !res.unknown[i]).length;
         if (!best || hit > best.hit) best = Object.assign({ name, hit }, res);
@@ -588,7 +596,7 @@ if (typeof document !== "undefined") {
   }
   function pbInfo(id, i) {
     const it = getItems(D.days[dayIx]).find(x => x.id === id), L = pbFor(it), x = L[i]; if (!x) return;
-    const o = x.o; infoId = id;
+    const o = x.o; infoId = id; infoOpt = null;
     const also = Object.keys(o.with || {}).map(k => { const c = o.with[k], s = getItems(D.days[dayIx]).find(y => y.id === k); return !s ? "" : c.title ? s.title + " jadi " + c.title : c.d ? s.title + " jadi " + dur(c.d) : ""; }).filter(Boolean);
     F("info").querySelector(".in").innerHTML = `<div class="gh"><span class="c pbl">${I("rain")}Plan B</span><button class="ix btn" aria-label="Close">${I("x")}</button></div>
       <h3>${esc(o.title)}</h3><p class="when"><b>${fmt(x.r.start)} to ${fmt(x.r.end)}</b> · ganti dari ${esc(it.title)}</p>
@@ -723,13 +731,38 @@ if (typeof document !== "undefined") {
     const sug = Object.values(D.sug || {}).flat().map(x => li(x.name, x.sources)).join("");
     el.innerHTML = `<details><summary>Places and tickets</summary><ul class="cr">${det}</ul></details><details><summary>Menus</summary><ul class="cr">${men}</ul></details><details><summary>Picks</summary><ul class="cr">${sug}</ul></details>${Object.keys(PB.pool).length ? `<details><summary>Plan B</summary><ul class="cr">${Object.keys(PB.pool).map(k => li(name(k), PB.pool[k].src)).join("")}</ul></details>` : ""}${D.grab ? `<details><summary>Grab estimate</summary><p>${esc(D.grab.note)}</p><ul class="cr">${li("Rates", D.grab.src)}</ul></details>` : ""}`;
   }
-  let infoId = null;
+  let infoId = null, infoOpt = null; // infoOpt: the sheet shows one option of that stop
+  const reInfo = () => infoOpt == null ? openInfo(infoId) : openOpt(infoId, infoOpt);
+  const pickBtn = (id, sub, n, opt) => `<button type="button" class="pfb" data-openpick="food" data-id="${esc(id)}"${opt == null ? "" : ` data-opt="${esc(opt)}"`}><span class="pfi">${I("food")}</span><span class="pft"><b>Pick your food</b><span>${esc(sub)}</span></span><span class="pfp">${n ? n + " item ›" : "Open ›"}</span></button>`;
+  function openOpt(id, oid) {
+    const T = target(id, oid); if (!T || !T.o) return closeInfo();
+    const { o, raw, it, sk } = T, vs = voteStats(raw.sug), v = vs.rows.find(r => r.id === oid), g = photoOf(o), m = menuOf(it) || {};
+    const os = hasFoodMenu(it) ? orderStats(sk, it) : null, src = srcs((o.sources || []).concat(m.sources || []));
+    const maps = typeof o.lat === "number" ? mapsAt(o.lat, o.lng) : D.places[o.p] ? placeUrl(o.p) : "";
+    infoId = id; infoOpt = oid;
+    const box = F("info").querySelector(".in");
+    box.innerHTML = `<div class="gh"><span class="c k-${raw.t}">${I(raw.t)}${LABEL[raw.t]} · Pilihan ${v.idx + 1} dari ${vs.rows.length}</span><button class="ix btn" aria-label="Close">${I("x")}</button></div>
+      <h3>${esc(o.name)}</h3>
+      <p class="when">${esc(raw.title)}</p>
+      ${credit(o)}
+      ${g ? `<button type="button" class="opp wide" data-oph="${esc(o.p)}" aria-label="Foto ${esc(o.name)}">${picImg(g, o.name)}</button>` : ""}
+      ${o.why ? `<p>${esc(o.why)}</p>` : ""}
+      ${os ? pickBtn(id, os.totalN ? `${os.foodN} makanan · ${os.drinkN} minuman dipilih` : "Pilih menu dulu dari HP sebelum sampai", os.totalN, oid) : ""}
+      ${o.price ? `<h4>Price</h4><p>${esc(o.price)}</p>` : ""}
+      ${o.area ? `<h4>Area</h4><p>${esc(o.area)}</p>` : ""}
+      ${o.hours ? `<h4>Hours</h4><p>${esc(o.hours)}</p>` : ""}
+      ${menuHtml(it)}
+      ${src ? `<h4>Sources</h4><p>${src}</p>` : ""}
+      <div class="acts2"><button type="button" class="vbtn${v.my ? " on" : ""}" data-vpick="${esc(oid)}" data-id="${esc(id)}">${v.my ? "✓ Vote" : "+ Vote"} · <i>${v.n}</i></button>${maps ? `<a class="btn" href="${maps}" target="_blank" rel="noopener">${I("info")}Maps</a>` : ""}</div>`;
+    fillPics(box);
+    F("info").hidden = false;
+  }
   function openInfo(id) {
     const day = D.days[dayIx], c = calc(day), r = c.rows.find(x => x.it.id === id); if (!r) return;
     const it = r.it, cat = it.snack ? "snack" : it.t, Q = it.p && D.places[it.p];
     const hr = rainOf(r), w = it.p ? wxFor(it.p, dayIx) : null, tp = Q && D.temp && D.temp[Q[3]] && D.temp[Q[3]][dayIx];
     const dk = it.dk || it.p;
-    infoId = id;
+    infoId = id; infoOpt = null;
     const sk = orderKey(day, it);
     let topFoodBtns = "";
     if (hasRestoPicks(it)) {
@@ -740,7 +773,7 @@ if (typeof document !== "undefined") {
     if (hasFoodMenu(it)) {
       const os = orderStats(sk, it);
       const sub = choices(it) && !winner(it) ? "Vote restorannya dulu" : os.totalN ? `${os.foodN} makanan · ${os.drinkN} minuman dipilih` : "Pilih menu dulu dari HP sebelum sampai";
-      topFoodBtns += `<button type="button" class="pfb" data-openpick="food" data-id="${esc(it.id)}"><span class="pfi">${I("food")}</span><span class="pft"><b>Pick your food</b><span>${esc(sub)}</span></span><span class="pfp">${os.totalN ? os.totalN + " item ›" : "Open ›"}</span></button>`;
+      topFoodBtns += pickBtn(it.id, sub, os.totalN);
     }
     F("info").querySelector(".in").innerHTML = `<div class="gh"><span class="c k-${cat}">${I(cat === "snack" ? "snack" : it.t)}${LABEL[cat]}</span><button class="ix btn" aria-label="Close">${I("x")}</button></div>
       <h3>${esc(it.title)}</h3>
@@ -754,15 +787,16 @@ if (typeof document !== "undefined") {
       <div class="acts2">${Q ? `<a class="btn" href="${placeUrl(it.p)}" target="_blank" rel="noopener">${I("info")}Maps</a>` : ""}${galCount(it) ? `<button class="btn" data-g="${esc(it.id)}">${I("images")}Photos</button>` : ""}${pbFor(it).length ? `<button class="btn" data-pb="${esc(it.id)}">${I("rain")}Plan B</button>` : ""}<button class="btn" data-edit="${esc(it.id)}">${I("pencil")}Edit</button></div>`;
     F("info").hidden = false;
   }
-  function closeInfo() { F("info").hidden = true; infoId = null; }
+  function closeInfo() { F("info").hidden = true; F("info").classList.remove("over"); infoId = infoOpt = null; }
 
-  let pickState = null; // { id, mode: "food" | "vote" }
+  let pickState = null; // { id, mode: "food" | "vote", oid, di }: oid and di as for target()
   let cleared = null; // { sk, order }: what Clear list took away, until the sheet closes or the order changes
-  function openPick(id, mode) {
-    const it = stopById(id); if (!it) return;
-    if (choices(it) && !winner(it)) mode = "vote"; // no restaurant yet, so no menu to pick from
+  function openPick(id, mode, oid) {
+    const T = target(id, oid); if (!T) return;
+    if (oid == null && choices(T.it) && !winner(T.it)) mode = "vote"; // no restaurant yet, so no menu to pick from
     cleared = null;
-    pickState = { id, mode };
+    pickState = { id, mode, oid, di: dayIx };
+    if (F("info").classList.contains("over")) closeInfo(); // it sits above the sheet that is about to show
     drawPick();
     F("pick").hidden = false;
   }
@@ -780,8 +814,9 @@ if (typeof document !== "undefined") {
 
   function drawPick() {
     if (!pickState) return;
-    const day = D.days[dayIx], it = stopById(pickState.id); if (!it) return closePick();
-    const sk = orderKey(day, it), Q = it.p && D.places[it.p];
+    const T = target(pickState.id, pickState.oid, pickState.di); if (!T) return closePick();
+    const { it } = T;
+    const { sk } = T, Q = it.p && D.places[it.p];
     if (pickState.mode === "vote" && hasRestoPicks(it)) {
       const vs = voteStats(it.sug);
       F("pick").querySelector(".in").innerHTML = `<div class="gh"><span class="c k-food">${I("vote")}Vote · ${esc(vs.A.nm(vs.A.me))}</span><button type="button" class="px btn" aria-label="Close">${I("x")}</button></div>
@@ -790,7 +825,7 @@ if (typeof document !== "undefined") {
         <div>${vs.rows.map(r => {
           const isLead = vs.maxN > 0 && r.n === vs.maxN;
           const names = r.voters.map(i => `<span class="vtag${i === vs.A.me ? " me" : ""}">${esc(vs.A.nm(i))}</span>`).join(" ");
-          return `<div class="vcrd${isLead ? " lead" : ""}"><div class="pk-h" style="align-items:flex-start"><div style="min-width:0;flex:1"><b>${r.idx + 1}. ${esc(r.x.name)}</b>${isLead ? `<span class="ptag" style="background:var(--hl);color:var(--acc2)">Unggul</span>` : ""}<p style="margin:3px 0;font-size:12.5px;color:var(--mute)">${esc(r.x.why || "")}</p>${credit(r.x)}<div class="pk-m">${r.x.area ? `<span>${esc(r.x.area)}</span>` : ""}${r.x.price ? `<span>${esc(r.x.price)}</span>` : ""}<a href="${mapsAt(r.x.lat, r.x.lng)}" target="_blank" rel="noopener">Maps</a></div></div><button type="button" class="vbtn${r.my ? " on" : ""}" data-vpick="${esc(r.id)}">${r.my ? "✓ Vote" : "+ Vote"} · <i>${r.n}</i></button></div>${names ? `<div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:7px">${names}</div>` : ""}</div>`;
+          return `<div class="vcrd${isLead ? " lead" : ""}" data-opt="${esc(r.id)}"><div class="pk-h" style="align-items:flex-start"><div style="min-width:0;flex:1"><b>${r.idx + 1}. ${esc(r.x.name)}</b>${isLead ? `<span class="ptag" style="background:var(--hl);color:var(--acc2)">Unggul</span>` : ""}<p style="margin:3px 0;font-size:12.5px;color:var(--mute)">${esc(r.x.why || "")}</p>${credit(r.x)}<div class="pk-m">${r.x.area ? `<span>${esc(r.x.area)}</span>` : ""}${r.x.price ? `<span>${esc(r.x.price)}</span>` : ""}<a href="${mapsAt(r.x.lat, r.x.lng)}" target="_blank" rel="noopener">Maps</a></div></div><button type="button" class="vbtn${r.my ? " on" : ""}" data-vpick="${esc(r.id)}">${r.my ? "✓ Vote" : "+ Vote"} · <i>${r.n}</i></button></div>${names ? `<div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:7px">${names}</div>` : ""}</div>`;
         }).join("")}</div>${winner(it) ? `<button type="button" class="btn big" data-openpick="food" data-id="${esc(it.id)}" style="margin-top:12px">Buka menu ${esc(winner(it).name)}</button>` : ""}`;
       return;
     }
@@ -819,8 +854,9 @@ if (typeof document !== "undefined") {
   function closeRecap() { F("recap").hidden = true; }
   function drawRecap() {
     if (!pickState) return;
-    const day = D.days[dayIx], it = stopById(pickState.id); if (!it) return closeRecap();
-    const os = orderStats(orderKey(day, it), it), Q = it.p && D.places[it.p];
+    const T = target(pickState.id, pickState.oid, pickState.di); if (!T) return closeRecap();
+    const { it } = T;
+    const os = orderStats(T.sk, it), Q = it.p && D.places[it.p];
     const grp = (title, col, L, cnt) => `<div class="rcgrp"><div class="psech" style="margin-bottom:6px"><b style="font-size:14px;color:${col}">${title}</b><span>${cnt ? "Total " + cnt + " porsi" : "Belum ada"}</span></div>${L.map(e => `<div class="rcline"><div style="min-width:0;flex:1"><div style="font-size:15px;font-weight:600;line-height:1.3">${esc(e.item.n)}</div><div style="font-size:12px;color:var(--mute);margin-top:2px">${esc(e.who)}${typeof e.item.p === "number" ? " · @" + rp(e.item.p) : ""}</div></div><span class="rcqty">${e.sum}×</span></div>`).join("")}</div>`;
     F("recap").querySelector(".in").innerHTML = `<div class="gh"><span class="c k-food">${I("food")}Tunjukkan ke Pelayan</span><button type="button" class="rx btn" aria-label="Close">${I("x")}</button></div>
       <h3>Rekap Pesanan Meja</h3>
@@ -1140,23 +1176,23 @@ if (typeof document !== "undefined") {
     const pen = e.target.closest("#list .pen");
     if (pen) { openEdit(pen.closest(".item").dataset.id); return; }
     const op = e.target.closest("[data-openpick]");
-    if (op) { openPick(op.dataset.id, op.dataset.openpick); return; }
+    if (op) { openPick(op.dataset.id, op.dataset.openpick, op.dataset.opt); return; }
     if (e.target.closest("#pick .px") || e.target.id === "pick") { closePick(); return; }
     if (e.target.closest("[data-openrecap]")) { openRecap(); return; }
     if (e.target.closest("#recap .rx") || e.target.id === "recap") { closeRecap(); return; }
     const qb = e.target.closest("[data-q]");
     if (qb && pickState) {
-      const day = D.days[dayIx], it = stopById(pickState.id);
-      if (it) { cleared = null; setDishQty(orderKey(day, it), qb.dataset.q, +qb.dataset.d, qb.dataset.alt); buzz(); drawPick(); if (!F("recap").hidden) drawRecap(); if (infoId === it.id) openInfo(it.id); renderDay(); }
+      const T = target(pickState.id, pickState.oid, pickState.di);
+      if (T) { cleared = null; setDishQty(T.sk, qb.dataset.q, +qb.dataset.d, qb.dataset.alt); buzz(); drawPick(); if (!F("recap").hidden) drawRecap(); if (infoId === T.raw.id) reInfo(); renderDay(); }
       return;
     }
     const cl = e.target.closest("[data-clear],[data-unclear]");
     if (cl && pickState) {
-      const day = D.days[dayIx], it = stopById(pickState.id); if (!it) return;
-      const sk = orderKey(day, it);
+      const T = target(pickState.id, pickState.oid, pickState.di); if (!T) return;
+      const { sk } = T;
       if ("clear" in cl.dataset) { cleared = { sk, order: myOrder(sk) }; writeMyOrder(sk, null); }
       else if (cleared && cleared.sk === sk) { writeMyOrder(sk, cleared.order); cleared = null; }
-      buzz(); drawPick(); if (infoId === it.id) openInfo(it.id); renderDay(); return;
+      buzz(); drawPick(); if (infoId === T.raw.id) reInfo(); renderDay(); return;
     }
     const dp = e.target.closest("[data-dph]");
     if (dp) { openDish(dp.dataset.dph); return; }
@@ -1166,10 +1202,15 @@ if (typeof document !== "undefined") {
       const before = winner(it);
       togglePickVote(it.sug, vb.dataset.vpick); buzz(); renderDay();
       if (pickState) drawPick();
-      if (infoId === it.id) openInfo(it.id);
+      if (infoId === it.id) reInfo();
       const now = winner(stopById(it.id));
-      if (now && (!before || optId(before) !== optId(now))) openPick(it.id, "food"); // a restaurant has just been chosen: its menu opens
+      if (now && (!before || optId(before) !== optId(now)) && (infoOpt == null || optId(now) === infoOpt)) openPick(it.id, "food"); // a restaurant has just been chosen: its menu opens
       return;
+    }
+    const oc = e.target.closest(".opc,.vcrd");
+    if (oc && !e.target.closest("button,a")) {
+      const w = oc.closest(".pbw"); openOpt(w ? w.dataset.pbw : pickState.id, oc.dataset.opt);
+      F("info").classList.toggle("over", !w); F("info").querySelector(".in").scrollTop = 0; return;
     }
     const oph = e.target.closest("[data-oph]");
     if (oph) { const p = oph.dataset.oph; showPhotos({ title: D.places[p] ? D.places[p][0] : "", p }, D.gal[p]); return; }
@@ -1189,13 +1230,13 @@ if (typeof document !== "undefined") {
     const cardEl = e.target.closest("#list .item");
     if (cardEl && !e.target.closest("button,a,.pbs,.opc")) { openInfo(cardEl.dataset.id); return; }
   });
-  document.addEventListener("keydown", e => { const pk = e.target.closest && e.target.closest(".pin"); if (pk && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); flashPlace(pk.dataset.p); return; } if (e.key === "Escape") { $("#sheet").hidden = true; closeEdit(); if (gal) closeGallery(); else if (!F("recap").hidden) closeRecap(); else if (!F("pick").hidden) closePick(); else if (infoId) closeInfo(); } if (e.key === "Enter" && e.target.dataset && e.target.dataset.dph) openDish(e.target.dataset.dph); if (gal && e.key === "ArrowLeft") galStep(-1); if (gal && e.key === "ArrowRight") galStep(1); });
+  document.addEventListener("keydown", e => { const pk = e.target.closest && e.target.closest(".pin"); if (pk && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); flashPlace(pk.dataset.p); return; } if (e.key === "Escape") { $("#sheet").hidden = true; closeEdit(); if (gal) closeGallery(); else if (!F("recap").hidden) closeRecap(); else if (F("info").classList.contains("over")) closeInfo(); else if (!F("pick").hidden) closePick(); else if (infoId) closeInfo(); } if (e.key === "Enter" && e.target.dataset && e.target.dataset.dph) openDish(e.target.dataset.dph); if (gal && e.key === "ArrowLeft") galStep(-1); if (gal && e.key === "ArrowRight") galStep(1); });
   F("form").addEventListener("submit", saveEdit);
   document.addEventListener("submit", e => {
     if (e.target && e.target.id === "f-pcust" && pickState) {
       e.preventDefault();
-      const day = D.days[dayIx], it = stopById(pickState.id);
-      if (it) { cleared = null; addCustomMenuItem(orderKey(day, it), e.target.k.value, e.target.n.value); drawPick(); if (infoId === it.id) openInfo(it.id); renderDay(); }
+      const T = target(pickState.id, pickState.oid, pickState.di);
+      if (T) { cleared = null; addCustomMenuItem(T.sk, e.target.k.value, e.target.n.value); drawPick(); if (infoId === T.raw.id) reInfo(); renderDay(); }
     }
   });
   if (F("f-mq")) {
@@ -1226,7 +1267,7 @@ if (typeof document !== "undefined") {
 
   useWx(store.get("wx"));
   renderTrip(); renderDates(); renderDay(); renderCredits(); renderContacts(); renderLaundry(); show(tab);
-  window.APP = { suggest: suggestFor, refresh() { fillPlaces(); renderDates(); renderDay(); if (tab === "map") renderMap(); if (!$("#x-contacts .ctadd[open]")) renderContacts(); if (infoId && !F("info").hidden) openInfo(infoId); if (pickState && !F("pick").hidden && !(document.activeElement && document.activeElement.closest("#f-pcust"))) drawPick(); if (pickState && !F("recap").hidden) drawRecap(); } };
+  window.APP = { suggest: suggestFor, refresh() { fillPlaces(); renderDates(); renderDay(); if (tab === "map") renderMap(); if (!$("#x-contacts .ctadd[open]")) renderContacts(); if (infoId && !F("info").hidden) reInfo(); if (pickState && !F("pick").hidden && !(document.activeElement && document.activeElement.closest("#f-pcust"))) drawPick(); if (pickState && !F("recap").hidden) drawRecap(); } };
   freshWx(); setInterval(freshWx, 6e5); document.addEventListener("visibilitychange", freshWx); addEventListener("online", freshWx);
   window.addEventListener("load", initSort);
 }
