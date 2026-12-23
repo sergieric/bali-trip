@@ -24,7 +24,7 @@
 
   let auth = LIVE ? ls.get(K.auth) : { token: "sample", me: BALI.msDemo.me, names: BALI.msDemo.names };
   let photoData = null, delAsk = false;
-  let L = ls.get(K.list) && LIVE ? ls.get(K.list) : null, offline = false, seq = 0, busy = 0, openId = null, bill = null, tickFor = null, memPend = null;
+  let L = ls.get(K.list) && LIVE ? ls.get(K.list) : null, offline = false, seq = 0, busy = 0, openId = null, bill = null, tickFor = null;
   const names = () => (L && L.names) || (auth && auth.names) || ["1", "2", "3", "4"];
   const nm = i => names()[i] || "?";
 
@@ -51,12 +51,15 @@
     b.append(h("div", { class: "mshd" }, h("h3", { text: "Bills" }), chip, LIVE && auth ? h("button", { class: "msbtn ghost", "aria-label": "Refresh", onclick: () => refresh(true), text: "Refresh" }) : null));
     if (!LIVE) b.append(h("p", { class: "msnote", text: "Contoh bill buatan, belum tersambung ke Mr. Split. Coba centang item atau Scan." }));
     if (LIVE && !auth) { b.append(h("p", { class: "msnote", text: "Masukkan kode akses sekali di HP ini." }), h("button", { class: "btn big", onclick: openLogin, text: "Enter access code" })); return; }
+    const wait = queueList(); if (wait) b.append(wait);
     if (!L) { b.append(h("p", { class: "msnote", text: "Loading bills…" })); return; }
     const me = L.me, bal = L.balance[me] || 0;
     b.append(h("div", { class: "mssum" },
-      h("div", null, h("span", { text: "Group total" }), h("b", { text: rp(L.total) })),
+      h("button", { type: "button", class: "mstot", onclick: openCats, "aria-label": "Group total " + rp(L.total) + ", see details" }, h("span", { text: "Group total" }), h("b", { text: rp(L.total) }), h("em", { text: "See details ›" })),
       h("div", null, h("span", { text: bal >= 0 ? "You get" : "You owe" }), h("b", { class: bal >= 0 ? "pos" : "neg", text: rp(Math.abs(bal)) }))));
     if (L.pays.length) b.append(h("div", { class: "rows" }, L.pays.map(p => h("div", null, h("span", { text: nm(p.from) }), h("b", { text: "Pays " + nm(p.to) + " " + rp(p.amount) })))));
+    b.append(h("div", { class: "msact" }, h("button", { class: "msp", onclick: openSettle, text: "Settle up" }),
+      L.openItems && L.openItems.length ? h("button", { class: "msp warnb", onclick: openUnpicked, text: "Not picked yet (" + L.openItems.length + ")" }) : null));
     b.append(h("button", { class: "btn big", onclick: openManual, text: "Add" }));
     if (!L.receipts.length) { b.append(h("p", { class: "msnote", text: "No bills yet. Scan a receipt to start." })); return; }
     b.append(h("ul", { class: "recent" }, L.receipts.map(r => h("li", { class: "msrow", role: "button", tabindex: "0", onclick: () => openBill(r.id), onkeydown: e => e.key === "Enter" && openBill(r.id) },
@@ -70,17 +73,127 @@
     const my = ++seq;
     if (openId) { const j = await api({ api: "get", id: openId }); if (my !== seq || busy) return; if (j.ok) { bill = j.result; drawBill(); } else if (!onAuth(j) && !j.net) msg(j.error); }
     const j = await api({ api: "list" }); if (my !== seq) return;
-    if (j.ok) { L = j.result; if (LIVE) ls.set(K.list, L); } else onAuth(j);
-    render();
+    if (j.ok) setList(j.result); else onAuth(j);
+    render(); askAccount();
+  }
+  function setList(l) { // bank account numbers stay in memory only, never in the copy kept on the phone
+    L = l; if (LIVE) ls.set(K.list, { ...l, account: undefined, pays: l.pays.map(p => ({ ...p, account: undefined })) });
   }
   const formOpen = () => !document.getElementById("msf").hidden || !document.getElementById("sheet").hidden && !!document.querySelector("#sheet form");
+
+  // ---------- where the group total went ----------
+  const CAT = { "Hotel + Villa": "#2e6b3f", Flights: "#2f7fb5", Transport: "#c98a14", Food: "#d9583b", Others: "#7a5fa8" }, MORE = ["#3a9c93", "#b0487c", "#6b7280"];
+  function groups() { // cats and rows come from the backend; sheetRows alone is used only when it covers the whole total
+    const spend = (L.rows || L.sheetRows || []).filter(r => !r.transfer);
+    let cats = L.cats;
+    if (!cats) { const m = {}; spend.forEach(r => m[r.category] = (m[r.category] || 0) + r.total); cats = Object.keys(m).map(name => ({ name, total: m[name] })); }
+    cats = cats.filter(c => c.total > 0).sort((a, b) => b.total - a.total);
+    let k = 0;
+    return { ok: Math.abs(cats.reduce((a, c) => a + c.total, 0) - L.total) < 10, cats: cats.map(c => ({ ...c, col: CAT[c.name] || MORE[k++ % MORE.length], rows: spend.filter(r => r.category === c.name) })) };
+  }
+  function rings(cats) {
+    const N = "http://www.w3.org/2000/svg", R = document.createElementNS(N, "svg"), n = Math.min(cats.length, 6), w = Math.min(15, 62 / n - 3);
+    R.setAttribute("viewBox", "0 0 160 160"); R.setAttribute("role", "img"); R.setAttribute("aria-label", cats.map(c => c.name + " " + pct(c.total)).join(", "));
+    cats.slice(0, n).forEach((c, i) => {
+      const r = 80 - w / 2 - i * (w + 3), len = 2 * Math.PI * r, part = Math.max(0.004, c.total / L.total);
+      [["0.16", null], ["1", part * len + " " + len]].forEach(([o, da]) => { const e = document.createElementNS(N, "circle"); for (const [k, v] of [["cx", 80], ["cy", 80], ["r", r], ["stroke", c.col], ["opacity", o], ["style", "stroke-width:" + w], ["stroke-dasharray", da]]) if (v != null) e.setAttribute(k, v); R.append(e); });
+    });
+    return R;
+  }
+  const pct = v => { const p = L.total ? v / L.total * 100 : 0; return p > 0 && p < 1 ? "<1%" : Math.round(p) + "%"; };
+  function win(title, ...kids) { // one window for Group total, Settle up and Not picked yet
+    const w = document.getElementById("mscat"), inn = w.querySelector(".in");
+    inn.replaceChildren(h("div", { class: "gh" }, h("b", { text: title }), h("button", { class: "gx btn", "aria-label": "Close", onclick: () => w.hidden = true, text: "×" })), ...kids.filter(Boolean));
+    inn.scrollTop = 0; w.hidden = false; return inn;
+  }
+  function openCats() {
+    const g = groups(), inn = win("Group total",
+      h("p", { class: "mscsum" }, h("b", { text: rp(L.total) }), h("span", { text: "Your share " + rp(L.spent && L.spent[L.me]) })));
+    if (!g.cats.length) inn.append(h("p", { class: "msnote", text: "No spending yet." }));
+    else if (!g.ok) inn.append(h("p", { class: "msnote", text: "The breakdown is not complete yet. Tap Refresh and open this again." }));
+    else inn.append(h("div", { class: "rings" }, rings(g.cats), h("div", { class: "rg" }, g.cats.map(c => h("div", null, h("i", { style: "background:" + c.col }), h("b", { text: pct(c.total) }), h("span", { text: c.name }))))),
+      ...g.cats.map(c => h("details", { class: "mn" }, h("summary", null, h("i", { class: "mscd", style: "background:" + c.col }), h("span", { text: c.name }), h("b", { text: rp(c.total) })),
+        c.rows.map(r => h("div", { class: "mi" }, h("span", null, r.name, h("small", { text: "paid by " + (typeof r.payer === "number" ? nm(r.payer) : r.payer) })), h("b", { text: rp(r.total) }))))));
+    const open = L.receipts.filter(r => !r.final).length;
+    if (open) inn.append(h("p", { class: "msnote", text: open + (open > 1 ? " bills are" : " bill is") + " not counted yet, because some items are not picked." }));
+  }
+
+  // ---------- items nobody has ticked ----------
+  function openUnpicked() {
+    const by = new Map(); (L.openItems || []).forEach(o => { if (!by.has(o.id)) by.set(o.id, []); by.get(o.id).push(o); });
+    win("Not picked yet", h("p", { class: "msnote", text: "A bill counts only when every item is picked. Tap a bill to pick yours." }),
+      ...[...by].map(([id, items]) => h("button", { type: "button", class: "msopen", onclick: () => { document.getElementById("mscat").hidden = true; openBill(id); } }, h("b", { text: items[0].merchant }),
+        items.map(o => h("span", { class: "mi" }, h("span", { text: o.name }), h("b", { text: rp(o.price) }))))));
+  }
+
+  // ---------- settle up ----------
+  let paying = null; // the transfer that waits for a second tap
+  const setJobs = {}; // one job id per transfer, reused on a retry so it is never written twice
+  function openSettle() { paying = null; drawSettle(); }
+  function drawSettle(err) {
+    const me = L.me, can = "account" in L && L.account !== undefined, admin = me === 0;
+    const open = L.receipts.filter(r => !r.final).length;
+    win("Settle up", L.pays.length ? h("p", { class: "msnote", text: "The fewest transfers that make everyone even." }) : h("p", { class: "msnote", text: "Everyone is even. Nothing to transfer." }),
+      open ? h("p", { class: "unc", text: open + (open > 1 ? " bills are" : " bill is") + " not counted yet. Pick every item first, or these amounts will change." }) : null,
+      err ? h("p", { class: "unc", text: err }) : null,
+      ...L.pays.map(p => {
+        const key = p.from + "-" + p.to + "-" + p.amount, a = p.account;
+        return h("div", { class: "mspay" }, h("div", { class: "msith" }, h("b", { text: nm(p.from) + " → " + nm(p.to) }), h("b", { text: rp(p.amount) })),
+          p.from === me ? (a ? h("div", { class: "msacc" }, h("span", { text: a.bank + (a.holder ? " · " + a.holder : "") }), h("b", { text: a.number })) : can ? h("p", { class: "msnote", text: nm(p.to) + " has not added an account number yet." }) : null) : null,
+          h("div", { class: "msact" },
+            p.from === me && a ? h("button", { class: "msp", onclick: () => copy(a.number.replace(/[\s-]/g, ""), "Account number copied."), text: "Copy number" }) : null,
+            p.from === me ? h("button", { class: "msp", onclick: () => copy(String(p.amount), "Amount copied."), text: "Copy amount" }) : null,
+            L.openItems && (p.from === me || p.to === me || admin) ? h("button", { class: "msp" + (paying === key ? " on" : ""), onclick: ev => { if (paying !== key) { paying = key; drawSettle(); return; } ev.currentTarget.disabled = true; settle(p, key); }, text: paying === key ? "Tap again: money is sent" : "Mark as paid" }) : null));
+      }),
+      can ? h("div", { class: "mspay" }, h("div", { class: "msith" }, h("b", { text: "My account" }), h("button", { class: "msp", onclick: () => openAccount(), text: L.account ? "Edit" : "Add" })),
+        L.account ? h("div", { class: "msacc" }, h("span", { text: L.account.bank + (L.account.holder ? " · " + L.account.holder : "") }), h("b", { text: L.account.number })) : null,
+        h("p", { class: "msnote", text: "Only the person who has to pay you can see it." })) : null);
+  }
+  async function settle(p, key) {
+    const job = setJobs[key] = setJobs[key] || jobId(); busy++; seq++;
+    const j = await api({ api: "settle", job, from: p.from, to: p.to, amount: p.amount }); busy--; paying = null;
+    if (j.ok) { delete setJobs[key]; setList(j.result); render(); drawSettle(); msg("Marked as paid."); return; }
+    if (onAuth(j)) return;
+    if (!j.net) { delete setJobs[key]; const g = await api({ api: "list" }); if (g.ok) { setList(g.result); render(); } }
+    if (!document.getElementById("mscat").hidden) drawSettle(j.net ? "No connection. Tap Mark as paid again when there is signal." : j.error);
+  }
+  async function copy(t, done) {
+    try { await navigator.clipboard.writeText(t); msg(done); } catch (e) { msg("Could not copy. Hold the number to copy it."); }
+  }
+  function openAccount(first) {
+    const f = document.getElementById("msf"), inn = f.querySelector(".in"), a = L.account || {}; inn.replaceChildren();
+    const bank = h("input", { type: "text", maxlength: "30", placeholder: "BCA, GoPay, OVO…", value: a.bank || "" }), no = h("input", { type: "text", inputmode: "numeric", maxlength: "30", autocomplete: "off", value: a.number || "" }), who = h("input", { type: "text", maxlength: "60", value: a.holder || "" });
+    const err = h("p", { class: "unc", hidden: true }), go = h("button", { class: "btn big", type: "submit", text: "Save" });
+    const save = async body => {
+      go.disabled = true; err.hidden = true; const j = await api({ api: "saveAccount", ...body }); go.disabled = false;
+      if (j.ok) { L.account = body.number ? body : null; f.hidden = true; msg(body.number ? "Account saved." : "Account removed."); if (!document.getElementById("mscat").hidden) drawSettle(); }
+      else if (!onAuth(j)) { err.textContent = j.net ? "No connection. Nothing saved." : j.error; err.hidden = false; }
+    };
+    inn.append(h("form", { onsubmit: e => {
+      e.preventDefault(); const number = no.value.trim(); if (!number || !bank.value.trim() || !who.value.trim()) { err.textContent = "Fill in the bank, the number and the name."; err.hidden = false; return; }
+      save({ bank: bank.value.trim(), number, holder: who.value.trim() });
+    } }, h("h3", { text: first ? "Where should people pay you?" : "My account" }), h("p", { class: "msnote", text: "For Settle up at the end of the trip. Only the person who has to pay you can see it." }),
+      h("label", null, "Bank or e-wallet", bank), h("label", null, "Account number", no), h("label", null, "Name on the account", who), err, go,
+      L.account ? h("button", { class: "btn", type: "button", onclick: () => save({ bank: "", number: "", holder: "" }), text: "Remove" }) : null,
+      h("button", { class: "btn", type: "button", onclick: () => f.hidden = true, text: first ? "Skip for now" : "Cancel" })));
+    f.hidden = false;
+  }
+  function askAccount() { // once per phone, right after the first sign-in
+    if (!LIVE || !auth || !L || L.account !== null || ls.get("bali.ms.asked") || document.querySelector("#sheet:not([hidden]),#info:not([hidden]),#gal:not([hidden]),#edit:not([hidden]),#msb:not([hidden]),#msf:not([hidden]),#mscat:not([hidden])")) return;
+    ls.set("bali.ms.asked", 1); openAccount(true);
+  }
 
   // ---------- bill sheet ----------
   async function openBill(id) {
     openId = id; bill = null; photoData = null; delAsk = false; const m = document.getElementById("msb"); m.hidden = false; drawBill();
     const j = await api({ api: "get", id }); if (openId !== id) return;
-    if (j.ok) { bill = j.result; drawBill(); } else if (!onAuth(j)) msg(j.error);
+    if (j.ok) { bill = j.result; drawBill(); loadPhoto(id); } else if (!onAuth(j)) msg(j.error);
   }
+  async function loadPhoto(id) { // the original receipt, shown under the bill's name
+    if (!bill.photo) return; if (!photos[id]) { const j = await api({ api: "photo", id }); if (j.ok) photos[id] = j.result.data; }
+    if (openId === id && photos[id] && bill) { photoData = photos[id]; drawBill(); }
+  }
+  const photos = {}; // for this visit only
   function closeBill() { document.getElementById("msb").hidden = true; openId = null; bill = null; }
   function drawBill() {
     const inn = document.querySelector("#msb .in"); inn.replaceChildren();
@@ -92,12 +205,12 @@
     inn.append(h("p", { class: "msnote", text: (bill.date || "") + " · paid by " + nm(bill.payer) + " · " + rp(bill.total) }));
     const owner = me === 0 || bill.by === me;
     inn.append(h("div", { class: "msact" },
-      bill.photo ? h("button", { class: "msp", onclick: showPhoto, text: photoData ? "Hide photo" : "Photo" }) : null,
+      bill.photo ? h("button", { class: "msp", onclick: showPhoto, text: photoData ? "Hide photo" : "Show photo" }) : null,
       owner ? h("button", { class: "msp", onclick: () => openEdit(), text: "Edit" }) : null,
       owner ? h("button", { class: "msp del", onclick: () => { delAsk = true; drawBill(); }, text: "Delete" }) : null));
     if (delAsk) inn.append(h("div", { class: "msconf" }, h("p", { text: "Hapus bill ini untuk semua orang? Tidak bisa dibatalkan." }),
       h("button", { class: "btn big del", onclick: removeBill, text: "Yes, delete" }), h("button", { class: "btn", onclick: () => { delAsk = false; drawBill(); }, text: "Cancel" })));
-    if (photoData) inn.append(h("img", { class: "msphoto", alt: "Receipt photo", src: "data:image/jpeg;base64," + photoData }));
+    if (photoData) inn.append(h("img", { class: "msphoto", alt: "Receipt photo", src: "data:image/jpeg;base64," + photoData, onclick: e => e.currentTarget.classList.toggle("full") }));
     if (bill.subtotal && Math.abs(bill.subtotal - c.base) > 1) inn.append(h("p", { class: "unc", text: "Item prices add up to " + rp(c.base) + ", the receipt says " + rp(bill.subtotal) + ". Check the photo." }));
     if (admin || !LIVE) inn.append(h("div", { class: "msfor" }, h("span", { text: "Tick for" }), [0, 1, 2].map(i => h("button", { class: "msp" + (who === i ? " on" : ""), onclick: () => { tickFor = i; drawBill(); }, text: nm(i) }))));
     inn.append(h("p", { class: "msnote", text: "Tap your items. Two people on one item split it equally." }));
@@ -150,8 +263,8 @@
   }
   async function showPhoto() {
     if (photoData) { photoData = null; return drawBill(); }
-    const j = await api({ api: "photo", id: bill.id });
-    if (j.ok) { photoData = j.result.data; drawBill(); } else if (!onAuth(j)) msg(j.error);
+    const id = bill.id, j = photos[id] ? { ok: true, result: { data: photos[id] } } : await api({ api: "photo", id });
+    if (j.ok) { photos[id] = photoData = j.result.data; drawBill(); } else if (!onAuth(j)) msg(j.error);
   }
   async function removeBill() {
     const id = bill.id; busy++; const j = await api({ api: "remove", id }); busy--;
@@ -222,7 +335,7 @@
     inn.append(h("form", { onsubmit: async e => {
       e.preventDefault(); if (!inp.value.trim()) return; go.disabled = true; err.hidden = true;
       const j = await api({ api: "login", code: inp.value }); go.disabled = false;
-      if (j.ok) { auth = j.result; ls.set(K.auth, auth); inp.value = ""; f.hidden = true; refresh(true); }
+      if (j.ok) { auth = j.result; ls.set(K.auth, auth); inp.value = ""; f.hidden = true; refresh(true); sendScans(); }
       else { err.textContent = j.error; err.hidden = false; }
     } }, h("h3", { text: "Access code" }), h("p", { class: "msnote", text: "Sekali saja di HP ini. Kodenya tidak disimpan." }), inp, err, go, h("button", { class: "btn", type: "button", onclick: () => f.hidden = true, text: "Cancel" })));
     f.hidden = false; inp.focus();
@@ -256,27 +369,64 @@
     const inn = scanSheet(); inn.replaceChildren();
     const close = h("button", { class: "btn", id: "close", type: "button", text: "Close" });
     if (LIVE && !auth) { inn.append(h("h3", { text: "Scan receipt" }), h("p", { text: "Masukkan kode akses dulu." }), h("button", { class: "btn big", onclick: () => { s.hidden = true; openLogin(); }, text: "Enter access code" }), close); return; }
-    const pend = ls.get(K.pend) || memPend;
-    if (pend) { inn.append(h("h3", { text: "Unsent photo" }), h("p", { text: "Satu foto belum terkirim." }), h("button", { class: "btn big", onclick: () => upload(pend), text: "Retry upload" }), h("button", { class: "btn", onclick: () => { ls.del(K.pend); memPend = null; openScan(); }, text: "Discard" }), close); return; }
     let payer = auth.me; const pay = h("div", { class: "msfor" });
     const drawP = () => pay.replaceChildren(h("span", { text: "Who paid?" }), ...[0, 1, 2].map(i => h("button", { type: "button", class: "msp" + (payer === i ? " on" : ""), onclick: () => { payer = i; drawP(); }, text: nm(i) })));
     drawP();
-    const file = h("input", { type: "file", accept: "image/*", capture: "environment", class: "msfile", id: "msfile", onchange: async () => { const f0 = file.files[0]; if (!f0) return; status("Preparing photo…"); try { const image = await shrink(f0); const p = { job: jobId(), payer, image }; if (!ls.set(K.pend, p)) { memPend = p; msg("Phone storage is full. Keep this page open until it is sent."); } upload(p); } catch (e) { status("Photo is too big or broken. Take it again."); } } });
+    const file = h("input", { type: "file", accept: "image/*", capture: "environment", class: "msfile", id: "msfile", onchange: async () => {
+      const f0 = file.files[0]; if (!f0) return; status("Saving photo…");
+      let image; try { image = await shrink(f0); } catch (e) { file.value = ""; return status("Photo is too big or broken. Take it again."); }
+      const kept = await addScan({ job: jobId(), payer, image, at: Date.now() });
+      s.hidden = true; msg(!kept ? "Phone storage is full. Keep the app open until the receipt is sent." : navigator.onLine === false ? "Receipt saved. It will be read when there is signal." : "Receipt saved. Reading it in the background.");
+    } });
     inn.append(h("h3", { text: "Scan receipt" }), !LIVE ? h("p", { class: "msnote", text: "Mode contoh: foto tidak dikirim ke mana pun, hasilnya bill contoh." }) : null, pay,
       h("label", { class: "btn big", for: "msfile" }, "Take photo"), file, h("p", { class: "msnote", id: "msst" }), close);
   }
   function status(t) { const e = document.getElementById("msst"); if (e) e.textContent = t; }
-  async function upload(p) {
-    const inn = scanSheet(); inn.replaceChildren(h("h3", { text: "Reading receipt" }), h("p", { class: "msnote", id: "msst", text: "Sending photo…" }));
-    let j;
-    for (let i = 0; i < 21; i++) {
-      j = await api({ api: "scan", job: p.job, payer: p.payer, image: p.image }, 120000, () => status("Slow connection. Still working, please wait."));
-      if (j.ok && j.result && j.result.pending) { status("Still reading…"); await new Promise(r => setTimeout(r, 5000)); continue; }
-      break;
+
+  // ---------- receipts waiting to be read ----------
+  // The photo is stored on the phone first and sent afterwards, so nobody waits for the reading.
+  // The same job id goes with every retry, so a repeat never makes a second bill.
+  let scans = [], sending = null, dbp = null;
+  function db() {
+    return dbp = dbp || new Promise((res, rej) => { const r = indexedDB.open("bali-scans", 1); r.onupgradeneeded = () => r.result.createObjectStore("q", { keyPath: "job" }); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+  }
+  async function store(mode, fn) { const d = await db(); return new Promise((res, rej) => { const t = d.transaction("q", mode), r = fn(t.objectStore("q")); t.oncomplete = () => res(r.result); t.onerror = t.onabort = () => rej(t.error); }); }
+  async function addScan(p) {
+    let kept = true; try { await store("readwrite", q => q.put(p)); } catch (e) { kept = false; }
+    scans.push(p); render(); sendScans(); return kept;
+  }
+  async function dropScan(p) { scans = scans.filter(x => x !== p); render(); try { await store("readwrite", q => q.delete(p.job)); } catch (e) {} }
+  async function loadScans() {
+    try { const old = await store("readonly", q => q.getAll()); scans = old.filter(x => !scans.some(y => y.job === x.job)).concat(scans).sort((a, b) => a.at - b.at); } catch (e) {}
+    const p = ls.get(K.pend); // a photo left by the earlier version
+    if (p && p.job) { p.at = p.at || Date.now(); if (scans.some(x => x.job === p.job) || await addScan(p)) ls.del(K.pend); }
+    if (scans.length) render(); sendScans();
+  }
+  async function sendScans() {
+    if (sending || (LIVE && !auth)) return;
+    let p, polls = 0;
+    while ((p = scans.find(x => !x.error))) {
+      if (LIVE && navigator.onLine === false) break;
+      sending = p.job; render();
+      const j = await api({ api: "scan", job: p.job, payer: p.payer, image: p.image }, 120000);
+      if (j.ok && j.result && j.result.id) { await dropScan(p); msg(j.result.merchant + " is ready. Pick your items in Expenses."); polls = 0; refresh(true); continue; }
+      if (j.ok && j.result && j.result.pending) { if (++polls > 20) break; await new Promise(r => setTimeout(r, 5000)); continue; }
+      if (onAuth(j) || j.net) break; // kept on the phone, sent again later
+      p.error = j.error || "Could not read the receipt."; polls = 0;
+      try { await store("readwrite", q => q.put(p)); } catch (e) {}
+      msg("One receipt could not be read. See Expenses.");
     }
-    if (j.ok && j.result && j.result.id) { ls.del(K.pend); memPend = null; document.getElementById("sheet").hidden = true; refresh(true); openBill(j.result.id); return; }
-    if (onAuth(j)) { document.getElementById("sheet").hidden = true; return; }
-    inn.replaceChildren(h("h3", { text: "Not sent" }), h("p", { text: j.net ? "No connection. The photo is saved on this phone, retry when there is signal." : (j.error || "Could not read the receipt.") }), h("button", { class: "btn big", onclick: () => upload(p), text: "Retry upload" }), h("button", { class: "btn", onclick: () => { ls.del(K.pend); memPend = null; openScan(); }, text: "Discard" }), h("button", { class: "btn", id: "close", text: "Close" }));
+    sending = null; render();
+  }
+  function queueList() {
+    if (!scans.length) return null;
+    return h("ul", { class: "recent msq" }, scans.map(p => {
+      const on = sending === p.job, t = new Date(p.at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+      return h("li", null, h("img", { class: "msqi", alt: "", src: "data:image/jpeg;base64," + p.image }),
+        h("div", null, h("b", { text: "Receipt " + t }), h("span", { text: "paid by " + nm(p.payer) }), h("em", { text: p.error || (on ? "Reading…" : navigator.onLine === false ? "Saved, waiting for signal" : "Saved, waiting to be read") }),
+          p.error ? h("div", { class: "msact" }, h("button", { class: "msp", text: "Try again", onclick: () => { delete p.error; store("readwrite", q => q.put(p)).catch(() => {}); render(); sendScans(); } }),
+            h("button", { class: "msp del", text: p.ask ? "Tap again to discard" : "Discard", onclick: () => { if (!p.ask) { p.ask = true; render(); return; } dropScan(p); } })) : null));
+    }));
   }
   function shrink(file) {
     return new Promise((res, rej) => {
@@ -290,11 +440,14 @@
 
   // ---------- wiring ----------
   document.body.append(h("div", { id: "msb", hidden: true, onclick: e => e.target.id === "msb" && closeBill() }, h("div", { class: "in", role: "dialog", "aria-label": "Bill" })),
+    h("div", { id: "mscat", hidden: true, onclick: e => { if (e.target.id === "mscat") e.target.hidden = true; } }, h("div", { class: "in", role: "dialog", "aria-label": "Group total" })),
     h("div", { id: "msf", hidden: true }, h("div", { class: "in", role: "dialog", "aria-label": "Form" })),
     h("div", { id: "mstoast", role: "status", hidden: true }));
-  document.addEventListener("keydown", e => { if (e.key === "Escape") { closeBill(); document.getElementById("msf").hidden = true; } });
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+  document.addEventListener("keydown", e => { if (e.key === "Escape") { closeBill(); document.getElementById("msf").hidden = document.getElementById("mscat").hidden = true; } });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) { refresh(); sendScans(); } });
+  addEventListener("online", sendScans); addEventListener("offline", () => scans.length && render());
+  setInterval(() => { if (!document.hidden) sendScans(); }, 20000);
   setInterval(() => { if (!document.getElementById("p-exp").hidden || openId) refresh(); }, 15000);
   window.MS = { openScan, render: () => { render(); refresh(true); }, live: LIVE };
-  render(); refresh(true);
+  render(); refresh(true); loadScans();
 })();

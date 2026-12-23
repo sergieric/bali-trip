@@ -18,7 +18,7 @@
       return await r.json();
     } catch (e) { return { ok: false, net: true, error: "No connection." }; } finally { clearTimeout(t); }
   }
-  function signOut() { try { ["bali.trip", "bali.ms.auth", "bali.ms.list", "bali.trip.queue"].forEach(k => raw.del.call(localStorage, k)); } catch (e) {} location.reload(); }
+  function signOut() { try { ["bali.trip", "bali.ms.auth", "bali.ms.list", "bali.trip.queue"].forEach(k => raw.del.call(localStorage, k)); indexedDB.deleteDatabase("bali-pics"); } catch (e) {} location.reload(); }
   function toast(t) { const e = $("mstoast"); if (!e) return; e.textContent = t; e.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => e.hidden = true, 4000); }
 
   // ----- trip page text that lives with the data -----
@@ -29,6 +29,19 @@
     if (h.dates) $("t-dates").textContent = h.dates;
   }
   fillText(trip && trip.html);
+
+  // ----- private photos: served by the backend after sign-in, then kept on the phone -----
+  let pdb = null; const live = {}; // name -> data address, for this visit
+  const pics = () => pdb = pdb || new Promise((res, rej) => { const r = indexedDB.open("bali-pics", 1); r.onupgradeneeded = () => r.result.createObjectStore("p"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+  const pstore = async (mode, f) => { try { const d = await pics(); return await new Promise((res, rej) => { const q = f(d.transaction("p", mode).objectStore("p")); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); }); } catch (e) { return null; } };
+  function pic(name) {
+    return live[name] = live[name] || (async () => {
+      let d = await pstore("readonly", s => s.get(name));
+      if (!d) { const j = await api({ api: "pic", name }); d = j.ok && j.result.data; if (d) pstore("readwrite", s => s.put(d, name)); }
+      if (!d) { delete live[name]; return null; }
+      return "data:image/jpeg;base64," + d;
+    })();
+  }
 
   // ----- shared edits -----
   function applyEdits(edits) {
@@ -89,13 +102,18 @@
     await load("app.js"); await load("mrsplit.js");
     setInterval(pull, 20000);
     document.addEventListener("visibilitychange", pull); addEventListener("online", pull);
-    pull();
+    pull(); if (!fresh) freshen();
+  }
+  let fresh = false; // the trip text came from the server in this visit
+  async function freshen() { // newer photos or trip text show the next time the app opens
+    const j = await api({ api: "trip" }, 45000); if (!j.ok) return;
+    trip.data = j.result.data; trip.html = j.result.html; put(K.trip, trip);
   }
   async function fetchTrip() {
     const j = await api({ api: "trip" }, 45000);
     if (j.auth) { signOut(); return false; }
     if (!j.ok) return false;
-    trip = { data: j.result.data, html: j.result.html, edits: j.result.edits || {}, rev: j.result.rev || 0 };
+    fresh = true; trip = { data: j.result.data, html: j.result.html, edits: j.result.edits || {}, rev: j.result.rev || 0 };
     if (!put(K.trip, trip)) toast("Phone storage is full. The trip will need signal next time.");
     return true;
   }
@@ -115,7 +133,7 @@
   });
 
   if ("serviceWorker" in navigator && location.protocol === "https:" || location.hostname === "127.0.0.1") navigator.serviceWorker && navigator.serviceWorker.register("sw.js").catch(() => {});
-  window.TRIP = { pull, push, signOut };
+  window.TRIP = { pull, push, signOut, pic };
   if (!URL_) { showSignin("This copy is not set up yet."); $("si-go").disabled = true; return; }
   if (trip && trip.data && auth) { start(); }
   else if (auth) { fetchTrip().then(ok => ok ? start() : showSignin("Could not load the trip. Check the signal and try again.")); }

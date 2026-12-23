@@ -1,6 +1,6 @@
 // Keeps the app files on the phone so it opens without signal. Trip data is kept by boot.js, not here.
 const V = "bali-v1";
-self.addEventListener("install", e => e.waitUntil(caches.open(V).then(c => c.addAll(["./", "index.html", "boot.js", "app.js", "mrsplit.js", "config.js", "manifest.webmanifest", "icons/icon-192.png"]).catch(() => {})).then(() => self.skipWaiting())));
+self.addEventListener("install", e => e.waitUntil(caches.open(V).then(c => c.addAll(["./", "index.html", "boot.js", "app.js", "mrsplit.js", "swipe.js", "config.js", "manifest.webmanifest", "icons/icon-192.png"]).catch(() => {})).then(() => self.skipWaiting())));
 self.addEventListener("activate", e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x !== V).map(x => caches.delete(x)))).then(() => self.clients.claim())));
 self.addEventListener("fetch", e => {
   const r = e.request, u = new URL(r.url);

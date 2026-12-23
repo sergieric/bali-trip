@@ -215,8 +215,12 @@ if (typeof document !== "undefined") {
   }
 
 
-  // gallery: BALI.gal[imgKey] = [[file, caption, credit], ...]
-  const galList = it => { const L = (D.gal && D.gal[it.img]) || []; return L.length ? L : (it.img ? [[it.img, "", ""]] : []); };
+  // gallery: BALI.gal[place or imgKey] = [[file, caption, credit, private], ...]; private 1 = not in img/, asked from the backend
+  // and BALI.social[place or imgKey] = [{url, platform, account, date, what}, ...]: posts that open at their source
+  const galList = it => {
+    const G = D.gal || {}, S = D.social || {}, L = (it.p && G[it.p]) || G[it.img] || (it.img ? [[it.img, "", ""]] : []);
+    return L.concat(((it.p && S[it.p]) || S[it.img] || []).filter(x => /^https:\/\//.test(x.url)).map(x => ({ post: x })));
+  };
   const galCount = it => galList(it).length;
   let gal = null;
   function openGallery(id) {
@@ -228,11 +232,14 @@ if (typeof document !== "undefined") {
   function drawGallery() {
     const g = gal.L[gal.k], ex = D.galNote && D.galNote[gal.it.img];
     F("gal").querySelector(".in").innerHTML = `<div class="gh"><b>${esc(gal.it.title)}</b><button class="gx btn" aria-label="Close">${I("x")}</button></div>
-      <div class="gi"><img src="img/${esc(g[0])}.jpg" alt="${esc(g[1] || gal.it.title)}">${gal.L.length > 1 ? `<button class="gp" aria-label="Previous">${I("left")}</button><button class="gn" aria-label="Next">${I("right")}</button>` : ""}</div>
+      <div class="gi">${g.post ? `<a class="gpost" href="${esc(g.post.url)}" target="_blank" rel="noopener"><b>${esc(g.post.platform || "Post")}</b><span>${esc(g.post.what || gal.it.title)}</span><small>${esc([g.post.account, g.post.date].filter(Boolean).join(" · "))}</small><em>Open post</em></a>` : g[3] ? `<img data-pic="${esc(g[0])}" alt="${esc(g[1] || gal.it.title)}" hidden><span class="gwait">Loading photo…</span>` : `<img src="img/${esc(g[0])}.jpg" alt="${esc(g[1] || gal.it.title)}">`}${gal.L.length > 1 ? `<button class="gp" aria-label="Previous">${I("left")}</button><button class="gn" aria-label="Next">${I("right")}</button>` : ""}</div>
       <p class="gcap">${g[1] ? esc(g[1]) : ""}${g[2] ? `<span>${esc(g[2])}</span>` : ""}</p>
       ${gal.L.length > 1 ? `<div class="gd">${gal.L.map((_, i) => `<i class="${i === gal.k ? "on" : ""}"></i>`).join("")}</div>` : ""}
       ${ex ? `<p class="gnote">${esc(ex)}</p>` : ""}
       `;
+    const im = F("gal").querySelector("[data-pic]");
+    if (im && window.TRIP) TRIP.pic(im.dataset.pic).then(u => { const w = im.nextElementSibling; if (u) { im.src = u; im.hidden = false; w.remove(); } else w.textContent = "No signal. This photo is not on the phone yet."; });
+    const nx = gal.L[(gal.k + 1) % gal.L.length]; if (nx && nx[3] && window.TRIP) TRIP.pic(nx[0]); // next one ready before the swipe
   }
 
   // detail sheet for a stop
@@ -289,7 +296,7 @@ if (typeof document !== "undefined") {
       ${detHtml(dk)}${Q && Q[3] === "k" ? detHtml(D.regionDet && D.regionDet.k) : ""}
       ${sugHtml(it.sug)}
       ${menuHtml(it)}
-      <div class="acts2">${Q ? `<a class="btn" href="${placeUrl(it.p)}" target="_blank" rel="noopener">${I("info")}Maps</a>` : ""}${it.img ? `<button class="btn" data-g="${esc(it.id)}">${I("images")}Photos</button>` : ""}<button class="btn" data-edit="${esc(it.id)}">${I("pencil")}Edit</button></div>`;
+      <div class="acts2">${Q ? `<a class="btn" href="${placeUrl(it.p)}" target="_blank" rel="noopener">${I("info")}Maps</a>` : ""}${galCount(it) ? `<button class="btn" data-g="${esc(it.id)}">${I("images")}Photos</button>` : ""}<button class="btn" data-edit="${esc(it.id)}">${I("pencil")}Edit</button></div>`;
     F("info").hidden = false;
   }
   function closeInfo() { F("info").hidden = true; infoId = null; }
@@ -515,6 +522,9 @@ if (typeof document !== "undefined") {
     const k = day.groups.findIndex(x => x.id === grpOf(day)), n = k + (dx < 0 ? 1 : -1);
     if (n >= 0 && n < day.groups.length) setGrp(day.groups[n].id);
   }, { passive: true });
+  let gx = null, gy = 0; // swipe sideways through the photos
+  F("gal").addEventListener("touchstart", e => { gx = e.touches.length === 1 && e.target.closest(".gi") ? e.touches[0].clientX : null; gy = e.touches[0].clientY; }, { passive: true });
+  F("gal").addEventListener("touchend", e => { if (gx == null) return; const dx = e.changedTouches[0].clientX - gx, dy = e.changedTouches[0].clientY - gy; gx = null; if (gal && gal.L.length > 1 && Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.5) { e.preventDefault(); galStep(dx < 0 ? 1 : -1); } });
   fillPlaces();
 
   renderTrip(); renderDates(); renderDay(); renderCredits(); show(tab);
