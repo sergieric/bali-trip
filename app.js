@@ -542,10 +542,8 @@ if (typeof document !== "undefined") {
     const done = doneSet(day), g = grpOf(day);
     $("#grp").hidden = !day.groups;
     if (day.groups) {
-      const k = day.groups.findIndex(x => x.id === g);
-      $("#grp").innerHTML = `<div class="gh2"><b>2 groups today</b><span>Swipe the schedule to switch</span></div>
-        <div class="gsw" role="tablist">${day.groups.map((x, i) => `<button role="tab" data-grp="${x.id}" aria-selected="${x.id === g}" class="g-${x.id}"><b>${String.fromCharCode(65 + i)} · ${esc(x.name)}</b><span>${esc(x.who)}</span></button>`).join("")}</div>
-        <div class="gdots">${day.groups.map((x, i) => `<i class="${i === k ? "on" : ""}"></i>`).join("")}</div>`;
+      $("#grp").innerHTML = `<div class="gh2"><b>2 groups today</b><span>Tap A or B to switch</span></div>
+        <div class="gsw" role="tablist">${day.groups.map((x, i) => `<button role="tab" data-grp="${x.id}" aria-selected="${x.id === g}" class="g-${x.id}"><b>${String.fromCharCode(65 + i)} · ${esc(x.name)}</b><span>${esc(x.who)}</span></button>`).join("")}</div>`;
     }
     $("#list").className = g ? "grp-" + g : "";
     $("#list").innerHTML = c.rows.map(r => card(r, done, day)).join("");
@@ -1218,15 +1216,6 @@ if (typeof document !== "undefined") {
     const L = $("#list"); L.classList.remove("in-l", "in-r"); void L.offsetWidth; L.classList.add(dir > 0 ? "in-r" : "in-l");
   }
   $("#list").addEventListener("scroll", e => { const w = e.target; if (w.dataset && w.dataset.pbw) { const k = D.days[dayIx].id + "." + w.dataset.pbw; if (w.scrollLeft > 10) pbAt[k] = w.scrollLeft; else delete pbAt[k]; } }, true);
-  let sx = null, sy = 0;
-  $("#list").addEventListener("touchstart", e => { if (e.target.closest(".grip,.pbs,.opc")) { sx = null; return; } sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
-  $("#list").addEventListener("touchend", e => {
-    if (sx == null) return; const day = D.days[dayIx]; if (!day.groups) return;
-    const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy; sx = null;
-    if (Math.abs(dx) < 60 || Math.abs(dy) > 40) return;
-    const k = day.groups.findIndex(x => x.id === grpOf(day)), n = k + (dx < 0 ? 1 : -1);
-    if (n >= 0 && n < day.groups.length) setGrp(day.groups[n].id);
-  }, { passive: true });
   let gx = null, gy = 0; // swipe sideways through the photos
   F("gal").addEventListener("touchstart", e => { gx = e.touches.length === 1 && e.target.closest(".gi") ? e.touches[0].clientX : null; gy = e.touches[0].clientY; }, { passive: true });
   F("gal").addEventListener("touchend", e => { if (gx == null) return; const dx = e.changedTouches[0].clientX - gx, dy = e.changedTouches[0].clientY - gy; gx = null; if (gal && gal.L.length > 1 && Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.5) { e.preventDefault(); galStep(dx < 0 ? 1 : -1); } });
