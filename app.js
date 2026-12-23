@@ -503,6 +503,31 @@ if (typeof document !== "undefined") {
     if (Object.keys(all).length) store.set(key, all); else store.del(key);
   }
 
+  // ----- food order report (Expenses tab): every stop or option that has an order, by date. A report only, never part of the expense totals -----
+  function orders() {
+    const keys = [...new Set([0, 1, 2].flatMap(i => Object.keys(store.get("items.ord_" + i) || {})))];
+    return D.days.flatMap((day, di) => getItems(day).flatMap(raw => {
+      const pre = stopKey(day, raw), p = dparts(day);
+      return keys.filter(k => k === pre || k.startsWith(pre + "@")).map(k => {
+        const oid = k !== pre ? k.slice(pre.length + 1) : choices(raw) ? "" : null, T = target(raw.id, oid, di); if (!T || T.sk !== k) return null;
+        const os = orderStats(k, T.it); if (!os.totalN) return null;
+        const Q = T.it.p && D.places[T.it.p];
+        return { di, date: `${p.w} ${p.n} ${p.m}`, id: raw.id, oid, title: raw.title, name: T.it.rest || (Q ? Q[0] : raw.title), lines: os.foods.concat(os.drinks).map(e => ({ n: e.item.n, sum: e.sum, who: e.who })), total: os.totalRp };
+      }).filter(Boolean);
+    }));
+  }
+  let shownOrders = [];
+  function renderOrders() {
+    const box = $("#x-orders"); if (!box) return;
+    shownOrders = orders();
+    box.innerHTML = `<h3>${I("food")}Pesanan makanan</h3>` + (shownOrders.length ? `<ul class="recent">${shownOrders.map((x, i) => `<li data-order="${i}" role="button" tabindex="0"><div><b>${esc(x.name)}</b><span>${esc(x.date)} · ${esc(x.title)}</span>${x.lines.map(l => `<span class="ol">${l.sum}× ${esc(l.n)}: ${esc(l.who)}</span>`).join("")}</div>${x.total ? `<b>Est. ${rp(x.total)}</b>` : ""}</li>`).join("")}</ul>` : `<p class="mnote">Belum ada pesanan makanan.</p>`);
+  }
+  function openOrder(i) {
+    const x = shownOrders[i]; if (!x) return;
+    pickState = { id: x.id, mode: "food", oid: x.oid, di: x.di };
+    openRecap();
+  }
+
   // the pre-order behind a scanned receipt: same date, same restaurant name
   function suggestFor(bill) {
     const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(bill.date || ""); if (!m || !bill.items) return null;
@@ -561,6 +586,7 @@ if (typeof document !== "undefined") {
     $("#foot").innerHTML = `<button id="add" class="btn add">${I("plus")}Add stop</button>
       <p>Ends around <b>${fmt(c.end)}</b>${c.over ? `<br>HiAce overtime about ${dur(r5(c.over))}, about Rp${Math.ceil(c.over / 30) * (D.otRate || 0)}k` : ""}</p>
       ${isChanged(day) ? `<button id="reset" class="btn">Reset to original plan</button>` : ""}`;
+    renderOrders();
     initSort();
   }
 
@@ -851,7 +877,7 @@ if (typeof document !== "undefined") {
     drawRecap();
     F("recap").hidden = false;
   }
-  function closeRecap() { F("recap").hidden = true; }
+  function closeRecap() { F("recap").hidden = true; if (F("pick").hidden) pickState = null; } // opened from the report
   function drawRecap() {
     if (!pickState) return;
     const T = target(pickState.id, pickState.oid, pickState.di); if (!T) return closeRecap();
@@ -864,7 +890,7 @@ if (typeof document !== "undefined") {
       ${grp("Makanan", "var(--food)", os.foods, os.foodN)}
       ${grp("Minuman", "var(--spot)", os.drinks, os.drinkN)}
       ${os.totalRp ? `<div style="display:flex;justify-content:space-between;align-items:baseline;margin-top:12px;padding-top:10px;border-top:1.5px dashed var(--line)"><span style="font-size:13px;color:var(--mute)">Estimasi total (belum tax/service)</span><b style="font-size:17px;font-weight:700">${rp(os.totalRp)}</b></div>` : ""}
-      <div style="margin-top:14px"><button type="button" class="btn big rx" style="margin:0">Kembali ke Menu</button></div>`;
+      <div style="margin-top:14px"><button type="button" class="btn big rx" style="margin:0">${F("pick").hidden ? "Tutup" : "Kembali ke Menu"}</button></div>`;
   }
 
   function currentOrder() { return [...document.querySelectorAll("#list .item")].map(e => e.dataset.id); }
@@ -1131,7 +1157,7 @@ if (typeof document !== "undefined") {
     $("#trip").hidden = t !== "itin";
     $(".top .kick").hidden = t !== "itin";
     if (t === "map") renderMap();
-    if (t === "exp" && window.MS) MS.render();
+    if (t === "exp") { renderOrders(); if (window.MS) MS.render(); }
     window.scrollTo(0, 0);
   }
 
@@ -1179,6 +1205,8 @@ if (typeof document !== "undefined") {
     if (op) { openPick(op.dataset.id, op.dataset.openpick, op.dataset.opt); return; }
     if (e.target.closest("#pick .px") || e.target.id === "pick") { closePick(); return; }
     if (e.target.closest("[data-openrecap]")) { openRecap(); return; }
+    const od = e.target.closest("[data-order]");
+    if (od) { openOrder(+od.dataset.order); return; }
     if (e.target.closest("#recap .rx") || e.target.id === "recap") { closeRecap(); return; }
     const qb = e.target.closest("[data-q]");
     if (qb && pickState) {
@@ -1230,7 +1258,7 @@ if (typeof document !== "undefined") {
     const cardEl = e.target.closest("#list .item");
     if (cardEl && !e.target.closest("button,a,.pbs,.opc")) { openInfo(cardEl.dataset.id); return; }
   });
-  document.addEventListener("keydown", e => { const pk = e.target.closest && e.target.closest(".pin"); if (pk && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); flashPlace(pk.dataset.p); return; } if (e.key === "Escape") { $("#sheet").hidden = true; closeEdit(); if (gal) closeGallery(); else if (!F("recap").hidden) closeRecap(); else if (F("info").classList.contains("over")) closeInfo(); else if (!F("pick").hidden) closePick(); else if (infoId) closeInfo(); } if (e.key === "Enter" && e.target.dataset && e.target.dataset.dph) openDish(e.target.dataset.dph); if (gal && e.key === "ArrowLeft") galStep(-1); if (gal && e.key === "ArrowRight") galStep(1); });
+  document.addEventListener("keydown", e => { const pk = e.target.closest && e.target.closest(".pin"); if (pk && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); flashPlace(pk.dataset.p); return; } if (e.key === "Escape") { $("#sheet").hidden = true; closeEdit(); if (gal) closeGallery(); else if (!F("recap").hidden) closeRecap(); else if (F("info").classList.contains("over")) closeInfo(); else if (!F("pick").hidden) closePick(); else if (infoId) closeInfo(); } if (e.key === "Enter" && e.target.dataset && e.target.dataset.order) openOrder(+e.target.dataset.order); if (e.key === "Enter" && e.target.dataset && e.target.dataset.dph) openDish(e.target.dataset.dph); if (gal && e.key === "ArrowLeft") galStep(-1); if (gal && e.key === "ArrowRight") galStep(1); });
   F("form").addEventListener("submit", saveEdit);
   document.addEventListener("submit", e => {
     if (e.target && e.target.id === "f-pcust" && pickState) {
@@ -1267,7 +1295,7 @@ if (typeof document !== "undefined") {
 
   useWx(store.get("wx"));
   renderTrip(); renderDates(); renderDay(); renderCredits(); renderContacts(); renderLaundry(); show(tab);
-  window.APP = { suggest: suggestFor, refresh() { fillPlaces(); renderDates(); renderDay(); if (tab === "map") renderMap(); if (!$("#x-contacts .ctadd[open]")) renderContacts(); if (infoId && !F("info").hidden) reInfo(); if (pickState && !F("pick").hidden && !(document.activeElement && document.activeElement.closest("#f-pcust"))) drawPick(); if (pickState && !F("recap").hidden) drawRecap(); } };
+  window.APP = { suggest: suggestFor, orders, refresh() { fillPlaces(); renderDates(); renderDay(); if (tab === "map") renderMap(); if (!$("#x-contacts .ctadd[open]")) renderContacts(); if (infoId && !F("info").hidden) reInfo(); if (pickState && !F("pick").hidden && !(document.activeElement && document.activeElement.closest("#f-pcust"))) drawPick(); if (pickState && !F("recap").hidden) drawRecap(); } };
   freshWx(); setInterval(freshWx, 6e5); document.addEventListener("visibilitychange", freshWx); addEventListener("online", freshWx);
   window.addEventListener("load", initSort);
 }
