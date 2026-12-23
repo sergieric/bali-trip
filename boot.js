@@ -123,13 +123,31 @@
     document.body.classList.add("locked"); $("signin").hidden = false;
     const err = $("si-err"); err.textContent = msg || ""; err.hidden = !msg;
   }
+  // right after the code: where should people pay you? Skipped when this person already saved an account.
+  async function askBank() {
+    const j = await api({ api: "list" }); if (!j.ok || j.result.account !== null) return;
+    put("bali.ms.asked", 1);
+    $("si-form").hidden = $("si-note").hidden = true; $("si-bank").hidden = false; $("sb-bank").focus();
+    await new Promise(done => {
+      const err = t => { $("sb-err").textContent = t; $("sb-err").hidden = !t; };
+      $("sb-skip").onclick = done;
+      $("si-bank").onsubmit = async e => {
+        e.preventDefault(); const go = $("sb-go"), bank = $("sb-bank").value.trim(), number = $("sb-no").value.trim(), holder = $("sb-who").value.trim(); if (go.disabled) return;
+        if (!bank || !number || !holder) return err("Isi bank, nomor, dan nama dulu.");
+        if (!/^[\d\s-]+$/.test(number)) return err("Nomor rekening hanya boleh angka.");
+        go.disabled = true; err(""); const r = await api({ api: "saveAccount", bank, number, holder }); go.disabled = false;
+        if (r.ok) done(); else err(r.net ? "Tidak ada sinyal. Belum tersimpan, coba lagi." : r.error);
+      };
+    });
+    $("si-bank").reset(); $("si-bank").hidden = true; $("si-form").hidden = $("si-note").hidden = false;
+  }
   $("si-form").addEventListener("submit", async e => {
     e.preventDefault(); const inp = $("si-code"), btn = $("si-go"); if (!inp.value.trim()) return;
     btn.disabled = true; $("si-err").hidden = true;
     const j = await api({ api: "login", code: inp.value }); // never retried automatically
     if (!j.ok) { btn.disabled = false; return showSignin(j.net ? "No connection. Try again when there is signal." : j.error); }
     auth = j.result; put(K.auth, auth); inp.value = "";
-    if (await fetchTrip()) start(); else { btn.disabled = false; showSignin("Signed in, but the trip could not load. Try again."); }
+    if (await fetchTrip()) { await askBank(); start(); } else { btn.disabled = false; showSignin("Signed in, but the trip could not load. Try again."); }
   });
 
   if ("serviceWorker" in navigator && location.protocol === "https:" || location.hostname === "127.0.0.1") navigator.serviceWorker && navigator.serviceWorker.register("sw.js").catch(() => {});

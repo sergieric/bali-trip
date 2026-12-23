@@ -127,9 +127,8 @@
   }
 
   // ---------- settle up ----------
-  let paying = null; // the transfer that waits for a second tap
   const setJobs = {}; // one job id per transfer, reused on a retry so it is never written twice
-  function openSettle() { paying = null; drawSettle(); }
+  function openSettle() { drawSettle(); }
   function drawSettle(err) {
     const me = L.me, can = "account" in L && L.account !== undefined, admin = me === 0;
     const open = L.receipts.filter(r => !r.final).length;
@@ -143,15 +142,23 @@
           h("div", { class: "msact" },
             p.from === me && a ? h("button", { class: "msp", onclick: () => copy(a.number.replace(/[\s-]/g, ""), "Account number copied."), text: "Copy number" }) : null,
             p.from === me ? h("button", { class: "msp", onclick: () => copy(String(p.amount), "Amount copied."), text: "Copy amount" }) : null,
-            L.openItems && (p.from === me || p.to === me || admin) ? h("button", { class: "msp" + (paying === key ? " on" : ""), onclick: ev => { if (paying !== key) { paying = key; drawSettle(); return; } ev.currentTarget.disabled = true; settle(p, key); }, text: paying === key ? "Tap again: money is sent" : "Mark as paid" }) : null));
+            L.openItems && (p.from === me || p.to === me || admin) ? h("button", { class: "msp", onclick: () => askPaid(p, key), text: "Mark as paid" }) : null));
       }),
       can ? h("div", { class: "mspay" }, h("div", { class: "msith" }, h("b", { text: "My account" }), h("button", { class: "msp", onclick: () => openAccount(), text: L.account ? "Edit" : "Add" })),
         L.account ? h("div", { class: "msacc" }, h("span", { text: L.account.bank + (L.account.holder ? " · " + L.account.holder : "") }), h("b", { text: L.account.number })) : null,
         h("p", { class: "msnote", text: "Only the person who has to pay you can see it." })) : null);
   }
+  function askPaid(p, key) { // nothing is written until "Ya, sudah" is tapped here
+    const w = document.getElementById("msask"), inn = w.querySelector(".in"), shut = () => w.hidden = true;
+    const yes = h("button", { type: "button", class: "btn big", text: "Ya, sudah", onclick: async () => { if (yes.disabled) return; yes.disabled = no.disabled = true; yes.textContent = "Menyimpan…"; await settle(p, key); shut(); } });
+    const no = h("button", { type: "button", class: "btn", text: "Belum", onclick: shut });
+    inn.replaceChildren(h("h3", { text: "Sudah benar-benar ditransfer?" }), h("p", { class: "mswho", text: nm(p.from) + " → " + nm(p.to) }), h("b", { class: "msamt", text: rp(p.amount) }),
+      h("p", { class: "msnote", text: "Kalau Ya, tagihan ini dicatat lunas untuk semua orang. Cek dulu uangnya sudah terkirim." }), no, yes);
+    w.hidden = false; no.focus();
+  }
   async function settle(p, key) {
     const job = setJobs[key] = setJobs[key] || jobId(); busy++; seq++;
-    const j = await api({ api: "settle", job, from: p.from, to: p.to, amount: p.amount }); busy--; paying = null;
+    const j = await api({ api: "settle", job, from: p.from, to: p.to, amount: p.amount }); busy--;
     if (j.ok) { delete setJobs[key]; setList(j.result); render(); drawSettle(); msg("Marked as paid."); return; }
     if (onAuth(j)) return;
     if (!j.net) { delete setJobs[key]; const g = await api({ api: "list" }); if (g.ok) { setList(g.result); render(); } }
@@ -178,8 +185,8 @@
       h("button", { class: "btn", type: "button", onclick: () => f.hidden = true, text: first ? "Skip for now" : "Cancel" })));
     f.hidden = false;
   }
-  function askAccount() { // once per phone, right after the first sign-in
-    if (!LIVE || !auth || !L || L.account !== null || ls.get("bali.ms.asked") || document.querySelector("#sheet:not([hidden]),#info:not([hidden]),#gal:not([hidden]),#edit:not([hidden]),#msb:not([hidden]),#msf:not([hidden]),#mscat:not([hidden])")) return;
+  function askAccount() { // the sign-in screen asks first (boot.js); this is for phones that signed in before that
+    if (!LIVE || !auth || !L || L.account !== null || ls.get("bali.ms.asked") || document.querySelector("#sheet:not([hidden]),#info:not([hidden]),#gal:not([hidden]),#edit:not([hidden]),#msb:not([hidden]),#msf:not([hidden]),#mscat:not([hidden]),#msask:not([hidden])")) return;
     ls.set("bali.ms.asked", 1); openAccount(true);
   }
 
@@ -441,9 +448,10 @@
   // ---------- wiring ----------
   document.body.append(h("div", { id: "msb", hidden: true, onclick: e => e.target.id === "msb" && closeBill() }, h("div", { class: "in", role: "dialog", "aria-label": "Bill" })),
     h("div", { id: "mscat", hidden: true, onclick: e => { if (e.target.id === "mscat") e.target.hidden = true; } }, h("div", { class: "in", role: "dialog", "aria-label": "Group total" })),
+    h("div", { id: "msask", hidden: true }, h("div", { class: "in", role: "alertdialog", "aria-modal": "true", "aria-label": "Confirm payment" })),
     h("div", { id: "msf", hidden: true }, h("div", { class: "in", role: "dialog", "aria-label": "Form" })),
     h("div", { id: "mstoast", role: "status", hidden: true }));
-  document.addEventListener("keydown", e => { if (e.key === "Escape") { closeBill(); document.getElementById("msf").hidden = document.getElementById("mscat").hidden = true; } });
+  document.addEventListener("keydown", e => { if (e.key === "Escape") { const a = document.getElementById("msask"); if (!a.hidden) { if (!a.querySelector(".btn").disabled) a.hidden = true; return; } closeBill(); document.getElementById("msf").hidden = document.getElementById("mscat").hidden = true; } });
   document.addEventListener("visibilitychange", () => { if (!document.hidden) { refresh(); sendScans(); } });
   addEventListener("online", sendScans); addEventListener("offline", () => scans.length && render());
   setInterval(() => { if (!document.hidden) sendScans(); }, 20000);
