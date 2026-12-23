@@ -95,7 +95,8 @@
   function load(src) { return new Promise((res, rej) => { const s = document.createElement("script"); s.src = src; s.onload = res; s.onerror = rej; document.body.append(s); }); }
   async function start() {
     if (started) return; started = true;
-    window.BALI = trip.data; fillText(trip.html);
+    shown = JSON.stringify([trip.data, trip.html]);
+    window.BALI = JSON.parse(shown)[0]; fillText(trip.html); // the app gets its own copy: what it adds is never saved as trip data
     $("x-info").innerHTML = trip.html.info || ""; // trusted: comes from the owner's own backend
     applyEdits(trip.edits || {}); watch();
     $("signin").hidden = true; document.body.classList.remove("locked");
@@ -104,11 +105,22 @@
     document.addEventListener("visibilitychange", pull); addEventListener("online", pull);
     pull(); if (!fresh) freshen();
   }
-  let fresh = false; // the trip text came from the server in this visit
-  async function freshen() { // newer photos or trip text show the next time the app opens
+  let fresh = false, shown = ""; // fresh: the trip text came from the server in this visit
+  async function freshen() { // newer trip text is saved, then the page reloads once to show it
     const j = await api({ api: "trip" }, 45000); if (!j.ok) return;
-    trip.data = j.result.data; trip.html = j.result.html; put(K.trip, trip);
+    const changed = JSON.stringify([j.result.data, j.result.html]) !== shown;
+    trip.data = j.result.data; trip.html = j.result.html;
+    if (put(K.trip, trip) && changed) reloadWhenFree();
   }
+  // never under somebody's hands: not while a window is open, a field is in use, a receipt is being sent or an edit is unsent
+  const OPEN = ["sheet", "info", "gal", "edit", "pick", "recap", "msb", "msf", "mscat", "msask"].map(id => "#" + id + ":not([hidden])").concat(".ctadd[open]").join();
+  function reloadWhenFree() {
+    const a = document.activeElement;
+    if (Object.keys(queue).length || pushing || (window.MS && MS.busy()) || (a && a.matches("input,textarea,select")) || document.querySelector(OPEN)) return setTimeout(reloadWhenFree, 1000);
+    try { sessionStorage.setItem("bali.fresh", "1"); } catch (e) { return; } // without this mark a reload could repeat, so wait for the next open
+    location.reload();
+  }
+  try { fresh = !!sessionStorage.getItem("bali.fresh"); sessionStorage.removeItem("bali.fresh"); } catch (e) {}
   async function fetchTrip() {
     const j = await api({ api: "trip" }, 45000);
     if (j.auth) { signOut(); return false; }

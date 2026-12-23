@@ -497,6 +497,6 @@
   addEventListener("online", sendScans); addEventListener("offline", () => scans.length && render());
   setInterval(() => { if (!document.hidden) sendScans(); }, 20000);
   setInterval(() => { if (!document.getElementById("p-exp").hidden || openId) refresh(); }, 15000);
-  window.MS = { openScan, render: () => { render(); refresh(true); }, live: LIVE };
+  window.MS = { openScan, busy: () => !!sending, render: () => { render(); refresh(true); }, live: LIVE };
   render(); refresh(true); loadScans();
 })();
