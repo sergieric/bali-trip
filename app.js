@@ -1063,7 +1063,7 @@ if (typeof document !== "undefined") {
     if (sortable) { sortable.destroy(); sortable = null; }
     if (!window.Sortable) return;
     sortable = window.Sortable.create($("#list"), {
-      handle: ".grip", draggable: ">:not(.leg)", filter: ".locked", animation: 160,
+      handle: ".grip", draggable: ">:not(.leg)", filter: ".locked", preventOnFilter: false, animation: 160, // preventOnFilter would eat taps and scrolls on locked cards
       delay: 200, delayOnTouchOnly: true, touchStartThreshold: 5, // a swipe that starts on the grip scrolls the page; press and hold drags
       onMove: e => !e.related.classList.contains("locked"),
       onEnd: () => saveOrder(currentOrder())
