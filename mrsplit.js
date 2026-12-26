@@ -420,14 +420,16 @@
     let payer = auth.me; const pay = h("div", { class: "msfor" });
     const drawP = () => pay.replaceChildren(h("span", { text: "Who paid?" }), ...[0, 1, 2].map(i => h("button", { type: "button", class: "msp" + (payer === i ? " on" : ""), onclick: () => { payer = i; drawP(); }, text: nm(i) })));
     drawP();
-    const file = h("input", { type: "file", accept: "image/*", capture: "environment", class: "msfile", id: "msfile", onchange: async () => {
-      const f0 = file.files[0]; if (!f0) return; status("Saving photo…");
-      let image; try { image = await shrink(f0); } catch (e) { file.value = ""; return status("Photo is too big or broken. Take it again."); }
+    const picked = async e => {
+      const file = e.target, f0 = file.files[0]; if (!f0) return; status("Saving photo…");
+      let image; try { image = await shrink(f0); } catch (e) { file.value = ""; return status("Photo is too big or broken. Try another photo."); }
       const kept = await addScan({ job: jobId(), payer, image, at: Date.now() });
       s.hidden = true; msg(!kept ? "Phone storage is full. Keep the app open until the receipt is sent." : navigator.onLine === false ? "Receipt saved. It will be read when there is signal." : "Receipt saved. Reading it in the background.");
-    } });
+    };
+    const file = h("input", { type: "file", accept: "image/*", capture: "environment", class: "msfile", id: "msfile", onchange: picked });
+    const gal = h("input", { type: "file", accept: "image/*", class: "msfile", id: "msgal", onchange: picked });
     inn.append(h("h3", { text: "Scan receipt" }), !LIVE ? h("p", { class: "msnote", text: "Mode contoh: foto tidak dikirim ke mana pun, hasilnya bill contoh." }) : null, pay,
-      h("label", { class: "btn big", for: "msfile" }, "Take photo"), file, h("p", { class: "msnote", id: "msst" }), close);
+      h("label", { class: "btn big", for: "msfile" }, "Take photo"), file, h("label", { class: "btn", for: "msgal" }, "Choose from gallery"), gal, h("p", { class: "msnote", id: "msst" }), close);
   }
   function status(t) { const e = document.getElementById("msst"); if (e) e.textContent = t; }
 
