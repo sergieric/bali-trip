@@ -241,7 +241,31 @@ if (typeof document !== "undefined") {
     if (Array.isArray(ord)) items.sort((a, b) => ord.indexOf(a.id) - ord.indexOf(b.id));
     return items;
   }
+  // ----- undo: everything one action changes in the itinerary (also over two days) is one step -----
+  const hist = []; let before = null, pillT = 0;
+  const planKeys = () => { const o = {}; D.days.forEach(d => ["items.", "order."].forEach(p => o[p + d.id] = JSON.stringify(store.get(p + d.id) ?? null))); return o; };
+  function track() {
+    if (before) return; before = planKeys();
+    queueMicrotask(() => {
+      const now = planKeys(), step = {}; for (const k in now) if (now[k] !== before[k]) step[k] = [before[k], now[k]];
+      before = null; if (!Object.keys(step).length) return;
+      hist.push(step); if (hist.length > 20) hist.shift();
+      renderUndo(true);
+    });
+  }
+  function renderUndo(show) { // the pill leaves after a while, the button under the list stays
+    const b = $("#undo2"); if (b) b.hidden = !hist.length;
+    if (show || !hist.length) { clearTimeout(pillT); F("undo").hidden = !hist.length; if (hist.length) pillT = setTimeout(() => F("undo").hidden = true, 20000); }
+  }
+  function undo() {
+    const step = hist.pop(); if (!step) return;
+    const now = planKeys(), ok = Object.keys(step).every(k => now[k] === step[k][1]);
+    if (ok) for (const k in step) { const v = JSON.parse(step[k][0]); if (v == null) store.del(k); else store.set(k, v); }
+    renderDay(); renderUndo(true); if (tab === "map") renderMap();
+    toast(ok ? "Undone" : "Someone else changed this after you, so it stays.");
+  }
   function saveItems(day, items) {
+    track();
     store.del("order." + day.id);
     if (JSON.stringify(items) === JSON.stringify(day.items)) store.del("items." + day.id); else store.set("items." + day.id, items);
     renderDay();
@@ -585,7 +609,9 @@ if (typeof document !== "undefined") {
     document.querySelectorAll("#list .pbw").forEach(w => { w.scrollLeft = pbAt[day.id + "." + w.dataset.pbw] || 0; }); // a refresh keeps the card that is showing
     $("#foot").innerHTML = `<button id="add" class="btn add">${I("plus")}Add stop</button>
       <p>Ends around <b>${fmt(c.end)}</b>${c.over ? `<br>HiAce overtime about ${dur(r5(c.over))}, about Rp${Math.ceil(c.over / 30) * (D.otRate || 0)}k` : ""}</p>
-      ${isChanged(day) ? `<button id="reset" class="btn">Reset to original plan</button>` : ""}`;
+      ${isChanged(day) ? `<button id="reset" class="btn">Reset to original plan</button>` : ""}
+      <button id="undo2" class="btn" data-undo hidden>↶ Undo last change</button>`;
+    renderUndo();
     renderOrders();
     initSort();
   }
@@ -1055,9 +1081,11 @@ if (typeof document !== "undefined") {
     if (F("f-out").checked) it.out = 1; else delete it.out;
     const to = D.days[+F("f-day").value], moved = to && to !== day && !it.lock;
     closeEdit();
-    if (moved) putOnDay(day, to, it);
-    saveItems(day, moved ? items.filter(x => x !== it) : items);
-    if (moved) { const q = dparts(to); toast(`Moved to ${q.w} ${q.n} ${q.m}`); if (tab === "map") renderMap(); }
+    if (moved) moveStop(day, to, items, it); else saveItems(day, items);
+  }
+  function moveStop(day, to, items, it) {
+    putOnDay(day, to, it); saveItems(day, items.filter(x => x !== it));
+    const q = dparts(to); toast(`Moved to ${q.w} ${q.n} ${q.m}`); if (tab === "map") renderMap();
   }
   function putOnDay(from, to, it) { // before the last fixed stops of that day, for both groups
     const L = getItems(to), x = clone(it), key = stopKey(from, it); delete x.g;
@@ -1071,6 +1099,30 @@ if (typeof document !== "undefined") {
     const day = D.days[dayIx]; saveItems(day, getItems(day).filter(x => x.id !== editId)); closeEdit();
   }
 
+  // ----- while a stop is dragged: push it all the way to the left or right edge to move it to the day before or after -----
+  let edge = null, downX = 0;
+  const xOf = e => e.touches && e.touches[0] ? e.touches[0].clientX : e.clientX;
+  ["touchstart", "pointerdown"].forEach(n => document.addEventListener(n, e => { downX = xOf(e); }, { capture: true, passive: true }));
+  function edgeMove(e) {
+    if (!edge) return; const x = xOf(e); if (typeof x !== "number" || e.type === "dragover" && !x && !e.clientY) return;
+    const W = document.documentElement.clientWidth, d = x <= 16 && downX - x >= 12 ? -1 : x >= W - 16 && x - downX >= 12 ? 1 : 0, to = D.days[dayIx + d] ? d : 0;
+    if (to === edge.to) return;
+    edge.to = to; if (to) buzz();
+    F("edge").querySelectorAll("span").forEach(s => s.classList.toggle("on", +s.dataset.d === to));
+  }
+  const EDGE_EV = ["touchmove", "pointermove", "dragover"];
+  function edgeStart() {
+    edge = { to: 0 };
+    F("edge").innerHTML = [-1, 1].map(d => { const t = D.days[dayIx + d], q = t && dparts(t); return t ? `<span data-d="${d}">${d < 0 ? "‹" : "›"}<b>${q.w.slice(0, 3)}</b>${q.n}</span>` : ""; }).join("");
+    F("edge").hidden = false; EDGE_EV.forEach(n => document.addEventListener(n, edgeMove, { capture: true, passive: true }));
+  }
+  function edgeEnd(e) {
+    setTimeout(() => document.body.click()); // Sortable swallows the first click after a drag, which on a phone would be the tap on Undo
+    const to = edge ? edge.to : 0; edge = null; F("edge").hidden = true; EDGE_EV.forEach(n => document.removeEventListener(n, edgeMove, { capture: true }));
+    const day = D.days[dayIx], items = getItems(day), it = to && items.find(x => x.id === (e.item.matches(".item") ? e.item : e.item.querySelector(".item")).dataset.id);
+    if (it && !it.lock) moveStop(day, D.days[dayIx + to], items, it); else saveOrder(currentOrder());
+  }
+
   function initSort() {
     document.body.classList.toggle("nosort", !window.Sortable);
     if (sortable) { sortable.destroy(); sortable = null; }
@@ -1079,7 +1131,7 @@ if (typeof document !== "undefined") {
       handle: ".grip", draggable: ">:not(.leg)", filter: ".locked", preventOnFilter: false, animation: 160, // preventOnFilter would eat taps and scrolls on locked cards
       delay: 200, delayOnTouchOnly: true, touchStartThreshold: 5, // a swipe that starts on the grip scrolls the page; press and hold drags
       onMove: e => !e.related.classList.contains("locked"),
-      onEnd: () => saveOrder(currentOrder())
+      onStart: edgeStart, onEnd: edgeEnd
     });
   }
 
@@ -1185,7 +1237,8 @@ if (typeof document !== "undefined") {
     if (n) { buzz(); if (tab !== n.dataset.t) show(n.dataset.t); return; }
     if (e.target.closest("#scan")) { buzz(); if (window.MS) MS.openScan(); else $("#sheet").hidden = false; return; }
     if (e.target.closest("#close")) { $("#sheet").hidden = true; return; }
-    if (e.target.id === "reset") { const id = D.days[dayIx].id; store.del("order." + id); store.del("items." + id); renderDay(); return; }
+    if (e.target.closest("[data-undo]")) { buzz(); undo(); return; }
+    if (e.target.id === "reset") { track(); const id = D.days[dayIx].id; store.del("order." + id); store.del("items." + id); renderDay(); return; }
     if (e.target.closest("#add")) { openEdit(null); return; }
     if (e.target.id === "f-cancel") { closeEdit(); return; }
     if (e.target.id === "f-del") { delEdit(); return; }
