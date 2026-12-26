@@ -56,14 +56,14 @@
     const me = L.me, bal = L.balance[me] || 0;
     b.append(h("div", { class: "mssum" },
       h("button", { type: "button", class: "mstot", onclick: openCats, "aria-label": "Group total " + rp(L.total) + ", see details" }, h("span", { text: "Group total" }), h("b", { text: rp(L.total) }), h("em", { text: "See details ›" })),
-      h("div", null, h("span", { text: bal >= 0 ? "You get" : "You owe" }), h("b", { class: bal >= 0 ? "pos" : "neg", text: rp(Math.abs(bal)) }))));
+      h("button", { type: "button", class: "mstot", onclick: openMine, "aria-label": (bal >= 0 ? "You get " : "You owe ") + rp(Math.abs(bal)) + ", see details" }, h("span", { text: bal >= 0 ? "You get" : "You owe" }), h("b", { class: bal >= 0 ? "pos" : "neg", text: rp(Math.abs(bal)) }), h("em", { text: "See details ›" }))));
     if (L.pays.length) b.append(h("div", { class: "rows" }, L.pays.map(p => h("div", null, h("span", { text: nm(p.from) }), h("b", { text: "Pays " + nm(p.to) + " " + rp(p.amount) })))));
     b.append(h("div", { class: "msact" }, h("button", { class: "msp", onclick: openSettle, text: "Settle up" }),
       L.openItems && L.openItems.length ? h("button", { class: "msp warnb", onclick: openUnpicked, text: "Not picked yet (" + L.openItems.length + ")" }) : null));
     b.append(h("button", { class: "btn big", onclick: openManual, text: "Add" }));
     if (!L.receipts.length) { b.append(h("p", { class: "msnote", text: "No bills yet. Scan a receipt to start." })); return; }
     b.append(h("ul", { class: "recent" }, L.receipts.map(r => h("li", { class: "msrow", role: "button", tabindex: "0", onclick: () => openBill(r.id), onkeydown: e => e.key === "Enter" && openBill(r.id) },
-      face(), h("div", null, h("b", { text: r.merchant }), h("span", { text: (r.date || "") + " · paid by " + nm(r.payer) }),
+      thumb(r), h("div", null, h("b", { text: r.merchant }), h("span", { text: (r.date || "") + " · paid by " + nm(r.payer) }),
         r.final ? h("span", { class: "msdone", text: "Done · yours " + rp(r.mine) }) : h("em", { text: r.open + " item" + (r.open > 1 ? "s" : "") + " not picked yet" })),
       h("b", { text: rp(r.total) })))));
   }
@@ -130,6 +130,42 @@
         c.rows.map(r => h("div", { class: "mi" }, h("span", null, r.name, h("small", { text: "paid by " + (typeof r.payer === "number" ? nm(r.payer) : r.payer) })), h("b", { text: rp(r.total) }))))));
     const open = L.receipts.filter(r => !r.final).length;
     if (open) inn.append(h("p", { class: "msnote", text: open + (open > 1 ? " bills are" : " bill is") + " not counted yet, because some items are not picked." }));
+  }
+
+  // ---------- what my own balance is made of: every amount comes from the server ----------
+  function openMine() {
+    const y = L.mine, bal = y ? y.balance : L.balance[L.me] || 0, title = bal >= 0 ? "You get" : "You owe";
+    const inn = win(title, h("p", { class: "mscsum" }, h("b", { class: bal >= 0 ? "pos" : "neg", text: rp(Math.abs(bal)) })));
+    if (!y) return inn.append(h("p", { class: "msnote", text: "Tap Refresh and open this again." }));
+    const line = (t, v) => h("div", null, h("span", { text: t }), h("b", { text: v }));
+    const minus = v => (v < 0 ? "−" : "") + rp(Math.abs(v));
+    inn.append(h("div", { class: "rows msfoot" },
+      line("My share", "−" + rp(y.share)), line("Already paid", "+" + rp(y.paid)),
+      y.sent ? line("Transfers I made", "+" + rp(y.sent)) : null, y.received ? line("Transfers to me", "−" + rp(y.received)) : null,
+      y.other ? line("Other in the sheet", (y.other < 0 ? "−" : "+") + rp(Math.abs(y.other))) : null, line(title, rp(Math.abs(bal)))));
+    const by = new Map(); y.rows.forEach(r => { if (!by.has(r.category)) by.set(r.category, []); by.get(r.category).push(r); });
+    const sum = rs => rs.reduce((a, r) => a + r.share, 0);
+    let k = 0;
+    [...by].sort((a, b) => sum(b[1]) - sum(a[1])).forEach(([name, rs]) => inn.append(
+      h("h4", { class: "mscat-h" }, h("i", { class: "mscd", style: "background:" + (CAT[name] || MORE[k++ % MORE.length]) }), h("span", { text: name }), h("b", { text: minus(sum(rs)) })),
+      ...rs.map(r => h("details", { class: "mn msmine" }, h("summary", null, h("span", null, r.name, h("small", { text: r.date })), h("b", { text: minus(r.share) })), mineDetail(r, minus)))));
+    if (!y.rows.length) inn.append(h("p", { class: "msnote", text: "Nothing in your share yet." }));
+    const open = L.receipts.filter(r => !r.final);
+    if (open.length) inn.append(h("h4", { class: "mscat-h" }, h("span", { text: "Not counted yet" })), ...open.map(r =>
+      h("button", { type: "button", class: "msopen", onclick: () => { document.getElementById("mscat").hidden = true; openBill(r.id); } },
+        h("span", { class: "mi" }, h("span", null, r.merchant, h("small", { text: (r.date || "") + " · " + r.open + " item" + (r.open > 1 ? "s" : "") + " not picked" })), h("b", { text: rp(r.total) })))));
+  }
+  function mineDetail(r, minus) {
+    const line = (t, v, sub, cls) => h("div", { class: "mi" + (cls || "") }, h("span", null, t, sub ? h("small", { text: sub }) : null), h("b", { text: v }));
+    const who = "Paid by " + r.payer;
+    if (r.items) return h("div", { class: "msdet" },
+      r.items.map(i => line(i.name, rp(i.mine), i.by > 1 ? "1/" + i.by + " of " + rp(i.price) : "")),
+      r.rest ? line(r.extra ? "Tax, service, discount" : "Rounding", minus(r.rest)) : null,
+      line("My total", minus(r.share), "", " mstotal"), line("Bill total", rp(r.total), who));
+    const p = r.parts, n = p.filter(v => v).length;
+    const even = n > 1 && p.every(v => !v || Math.abs(v - r.total / n) <= 1);
+    const split = even ? "Split equally by " + n : n > 1 ? "Split: " + p.map((v, i) => v ? nm(i) + " " + rp(v) : "").filter(Boolean).join(", ") : "All for one person";
+    return h("div", { class: "msdet" }, line("Total", rp(r.total), split), line("My part", minus(r.share), "", " mstotal"), h("p", { class: "msnote", text: who }));
   }
 
   // ---------- items nobody has ticked ----------
@@ -220,7 +256,7 @@
 
   // ---------- bill sheet ----------
   async function openBill(id) {
-    openId = id; bill = null; photoData = null; delAsk = false; const m = document.getElementById("msb"); m.hidden = false; drawBill();
+    openId = id; bill = null; photoData = null; delAsk = false; picAsk = false; const m = document.getElementById("msb"); m.hidden = false; drawBill();
     const j = await api({ api: "get", id }); if (openId !== id) return;
     if (j.ok) { bill = j.result; drawBill(); loadPhoto(id); } else if (!onAuth(j)) msg(j.error);
   }
@@ -242,7 +278,11 @@
     inn.append(h("div", { class: "msact" },
       bill.photo ? h("button", { class: "msp", onclick: showPhoto, text: photoData ? "Hide photo" : "Show photo" }) : null,
       owner ? h("button", { class: "msp", onclick: () => openEdit(), text: "Edit" }) : null,
+      h("button", { class: "msp", disabled: picBusy, onclick: () => { picAsk = !picAsk; picFor = bill.id; drawBill(); }, text: picBusy ? "Saving photo…" : "Change photo" }),
       owner ? h("button", { class: "msp del", onclick: () => { delAsk = true; drawBill(); }, text: "Delete" }) : null));
+    if (picAsk && !picBusy) inn.append(h("div", { class: "msact mspic" }, thumb(bill),
+      h("label", { class: "msp", for: "msbcam" }, "Take photo"), h("label", { class: "msp", for: "msbgal" }, "Choose from gallery"),
+      bill.pic ? h("button", { class: "msp", onclick: () => savePic(bill.id, ""), text: "Use Mr. Split" }) : null));
     if (delAsk) inn.append(h("div", { class: "msconf" }, h("p", { text: "Hapus bill ini untuk semua orang? Tidak bisa dibatalkan." }),
       h("button", { class: "btn big del", onclick: removeBill, text: "Yes, delete" }), h("button", { class: "btn", onclick: () => { delAsk = false; drawBill(); }, text: "Cancel" })));
     if (photoData) inn.append(h("img", { class: "msphoto", alt: "Receipt photo", src: "data:image/jpeg;base64," + photoData, onclick: e => e.currentTarget.classList.toggle("full") }));
@@ -317,6 +357,62 @@
     const id = bill.id; busy++; const j = await api({ api: "remove", id }); busy--;
     if (j.ok || /not found/i.test(j.error || "")) { closeBill(); msg("Bill deleted."); refresh(true); return; }
     if (!onAuth(j)) msg(j.net ? "No connection. The bill was not deleted." : j.error);
+  }
+
+  // ---------- a custom photo per bill, in place of the Mr. Split face ----------
+  // The list carries only r.pic, which changes with the photo. The image itself is kept on the phone.
+  const thumbs = {}, loading = {};
+  let picAsk = false, picBusy = false;
+  function thumb(r) {
+    if (!r.pic) return face();
+    const t = thumbs[r.id];
+    if (!t || t.v !== r.pic) loadThumb(r.id, r.pic);
+    return t ? h("img", { class: "rf", alt: "", src: "data:image/jpeg;base64," + t.data }) : face(); // an older copy is better than none
+  }
+  async function picStore(mode, f) { // the same phone database as the place photos, so signing out clears both
+    try {
+      const d = await new Promise((res, rej) => { const q = indexedDB.open("bali-pics", 1); q.onupgradeneeded = () => q.result.createObjectStore("p"); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
+      return await new Promise((res, rej) => { const q = f(d.transaction("p", mode).objectStore("p")); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
+    } catch (e) { return null; }
+  }
+  const keepThumb = (id, t) => { thumbs[id] = t; picStore("readwrite", s => s.put(t, "bill:" + id)); };
+  async function loadThumb(id, v) {
+    if (loading[id]) return; loading[id] = true;
+    const had = thumbs[id], kept = had || await picStore("readonly", s => s.get("bill:" + id));
+    if (kept) thumbs[id] = kept;
+    if (!kept || kept.v !== v) { const j = await api({ api: "billPic", id }); if (j.ok) keepThumb(id, { v: j.result.pic, data: j.result.data }); }
+    delete loading[id];
+    if (thumbs[id] !== had) { render(); if (openId === id && bill) drawBill(); } // nothing new: no redraw, or it would ask again at once
+  }
+  function square(file) { // centred square, small
+    return new Promise((res, rej) => {
+      const img = new Image(), u = URL.createObjectURL(file);
+      img.onload = () => { URL.revokeObjectURL(u); const side = Math.min(img.width, img.height), c = document.createElement("canvas"); c.width = c.height = 240;
+        const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, 240, 240); x.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, 240, 240);
+        res(c.toDataURL("image/jpeg", 0.8).split(",")[1]); };
+      img.onerror = () => { URL.revokeObjectURL(u); rej(); }; img.src = u;
+    });
+  }
+  // the file inputs live outside the bill window, which is redrawn while the camera is open
+  let picFor = null;
+  async function pickedPic(e) {
+    const input = e.target, f0 = input.files[0], id = picFor; if (!f0 || !id) return;
+    let data; try { data = await square(f0); } catch (x) { input.value = ""; return msg("Could not use this photo. Try another one."); }
+    input.value = ""; savePic(id, data);
+  }
+  async function savePic(id, data) { // "" goes back to Mr. Split
+    if (picBusy) return;
+    picBusy = true; picAsk = false; busy++; seq++; if (openId === id && bill) drawBill();
+    const j = navigator.onLine === false ? { ok: false, net: true } : await api({ api: "putBillPic", id, data });
+    picBusy = false; busy--;
+    if (j.ok) {
+      const v = j.result.pic || undefined, r = L.receipts.find(x => x.id === id);
+      if (v) keepThumb(id, { v, data }); else { delete thumbs[id]; picStore("readwrite", s => s.delete("bill:" + id)); }
+      if (r) r.pic = v; if (bill && bill.id === id) bill.pic = v;
+      setList(L); render(); msg(v ? "Photo changed." : "Back to Mr. Split.");
+    } else if (onAuth(j)) return closeBill();
+    else msg(j.net ? "No connection. The photo was not changed." : j.error);
+    if (openId === id && bill) drawBill();
   }
 
   // ---------- Edit bill (owner: name, payer; admin also total and items) ----------
@@ -489,6 +585,8 @@
   }
 
   // ---------- wiring ----------
+  document.body.append(h("input", { type: "file", accept: "image/*", capture: "environment", class: "msfile", id: "msbcam", onchange: pickedPic }),
+    h("input", { type: "file", accept: "image/*", class: "msfile", id: "msbgal", onchange: pickedPic }));
   document.body.append(h("div", { id: "msb", hidden: true, onclick: e => e.target.id === "msb" && closeBill() }, h("div", { class: "in", role: "dialog", "aria-label": "Bill" })),
     h("div", { id: "mscat", hidden: true, onclick: e => { if (e.target.id === "mscat") e.target.hidden = true; } }, h("div", { class: "in", role: "dialog", "aria-label": "Group total" })),
     h("div", { id: "msask", hidden: true }, h("div", { class: "in", role: "alertdialog", "aria-modal": "true", "aria-label": "Confirm payment" })),
