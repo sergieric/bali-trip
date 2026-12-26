@@ -153,11 +153,13 @@
     // tap Category to group or not, tap Date or Amount to sort, tap again to turn the order around
     const old = ls.get("bali.ms.minetable") || {}, S = { group: old.group !== false, key: old.key === "amount" ? "amount" : "date", dir: old.dir === 1 ? 1 : -1 };
     const head = h("div", { class: "mst-h" }), body = h("div");
+    // drawn, not typed: iPhones show the up-down arrow character as an emoji
+    const svg = d => `<svg viewBox="0 0 12 12"><path d="${d}"/></svg>`, ico = { up: svg("M6 10.5v-9M2.5 5 6 1.5 9.5 5"), down: svg("M6 1.5v9M2.5 7 6 10.5 9.5 7"), both: svg("M3.5 10.5v-9M1.2 3.8l2.3-2.3 2.3 2.3M8.5 1.5v9M6.2 8.2l2.3 2.3 2.3-2.3"), check: svg("M1.8 6.4 4.8 9.4 10.4 2.8") };
     const draw = () => {
       ls.set("bali.ms.minetable", S);
-      const tap = (t, on, mark, label, f) => h("button", { type: "button", "aria-pressed": String(on), "aria-label": label, onclick: () => { f(); draw(); } }, h("span", { text: t }), h("i", { "aria-hidden": "true", text: mark }));
-      const sort = (t, key, up, down) => { const on = S.key === key; return tap(t, on, on ? (S.dir > 0 ? "↑" : "↓") : "↕", t + (on ? ", " + (S.dir > 0 ? up : down) + " first" : "") + ", tap to sort", () => { S.dir = on ? -S.dir : 1; S.key = key; }); };
-      head.replaceChildren(tap("Category", S.group, S.group ? "✓" : "", "Group by category", () => S.group = !S.group),
+      const tap = (t, on, mark, label, f) => h("button", { type: "button", "aria-pressed": String(on), "aria-label": label, onclick: () => { f(); draw(); } }, h("span", { text: t }), h("i", { "aria-hidden": "true", html: ico[mark] || "" }));
+      const sort = (t, key, up, down) => { const on = S.key === key; return tap(t, on, on ? (S.dir > 0 ? "up" : "down") : "both", t + (on ? ", " + (S.dir > 0 ? up : down) + " first" : "") + ", tap to sort", () => { S.dir = on ? -S.dir : 1; S.key = key; }); };
+      head.replaceChildren(tap("Category", S.group, S.group ? "check" : "", "Group by category", () => S.group = !S.group),
         sort("Date", "date", "earliest", "latest"), h("span", { text: "Item" }), sort("Amount", "amount", "cheapest", "most expensive"));
       const cmp = by[S.key](S.dir), names = S.key === "amount" && S.dir > 0 ? order.slice().reverse() : order;
       body.className = S.group ? "grp" : "";
