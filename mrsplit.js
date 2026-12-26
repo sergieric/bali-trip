@@ -23,7 +23,7 @@
   const face = () => { const s = document.createElementNS("http://www.w3.org/2000/svg", "svg"); s.setAttribute("class", "rf"); s.setAttribute("aria-hidden", "true"); const u = document.createElementNS("http://www.w3.org/2000/svg", "use"); u.setAttribute("href", "#mrf"); s.append(u); return s; };
 
   let auth = LIVE ? ls.get(K.auth) : { token: "sample", me: BALI.msDemo.me, names: BALI.msDemo.names };
-  let photoData = null, delAsk = false;
+  let photoData = null, delAsk = false, pctAsk = false;
   let L = ls.get(K.list) && LIVE ? ls.get(K.list) : null, offline = false, seq = 0, busy = 0, openId = null, bill = null, tickFor = null;
   const names = () => (L && L.names) || (auth && auth.names) || ["1", "2", "3", "4"];
   const nm = i => names()[i] || "?";
@@ -186,7 +186,7 @@
       line("My total", minus(r.share), "", " mstotal"), line("Bill total", rp(r.total), who));
     const p = r.parts, n = p.filter(v => v).length;
     const even = n > 1 && p.every(v => !v || Math.abs(v - r.total / n) <= 1);
-    const split = even ? "Split equally by " + n : n > 1 ? "Split: " + p.map((v, i) => v ? nm(i) + " " + rp(v) : "").filter(Boolean).join(", ") : "All for one person";
+    const split = r.pct ? "Split: " + pctText(r.pct) : even ? "Split equally by " + n : n > 1 ? "Split: " + p.map((v, i) => v ? nm(i) + " " + rp(v) : "").filter(Boolean).join(", ") : "All for one person";
     return h("div", { class: "msdet" }, line("Total", rp(r.total), split), line("My part", minus(r.share), "", " mstotal"), h("p", { class: "msnote", text: who }));
   }
 
@@ -278,7 +278,7 @@
 
   // ---------- bill sheet ----------
   async function openBill(id) {
-    openId = id; bill = null; photoData = null; delAsk = false; picAsk = false; const m = document.getElementById("msb"); m.hidden = false; drawBill();
+    openId = id; bill = null; photoData = null; delAsk = false; picAsk = false; pctAsk = false; const m = document.getElementById("msb"); m.hidden = false; drawBill();
     const j = await api({ api: "get", id }); if (openId !== id) return;
     if (j.ok) { bill = j.result; drawBill(); loadPhoto(id); } else if (!onAuth(j)) msg(j.error);
   }
@@ -301,18 +301,29 @@
       bill.photo ? h("button", { class: "msp", onclick: showPhoto, text: photoData ? "Hide photo" : "Show photo" }) : null,
       owner ? h("button", { class: "msp", onclick: () => openEdit(), text: "Edit" }) : null,
       h("button", { class: "msp", disabled: picBusy, onclick: () => { picAsk = !picAsk; picFor = bill.id; drawBill(); }, text: picBusy ? "Saving photo…" : "Change photo" }),
+      owner ? h("button", { class: "msp" + (bill.pct ? " on" : ""), onclick: () => { pctAsk = !pctAsk; drawBill(); }, text: "Split by %" }) : null,
       owner ? h("button", { class: "msp del", onclick: () => { delAsk = true; drawBill(); }, text: "Delete" }) : null));
     if (picAsk && !picBusy) inn.append(h("div", { class: "msact mspic" }, thumb(bill),
       h("label", { class: "msp", for: "msbcam" }, "Take photo"), h("label", { class: "msp", for: "msbgal" }, "Choose from gallery"),
       bill.pic ? h("button", { class: "msp", onclick: () => savePic(bill.id, ""), text: "Use Mr. Split" }) : null));
     if (delAsk) inn.append(h("div", { class: "msconf" }, h("p", { text: "Hapus bill ini untuk semua orang? Tidak bisa dibatalkan." }),
       h("button", { class: "btn big del", onclick: removeBill, text: "Yes, delete" }), h("button", { class: "btn", onclick: () => { delAsk = false; drawBill(); }, text: "Cancel" })));
+    if (pctAsk) {
+      const pc = pctBox(() => bill.total, bill.pct), id = bill.id;
+      const save = async (b, pct) => {
+        if (pct === undefined) return; b.disabled = true; busy++; seq++; const j = await api({ api: "pct", id, pct }); busy--; b.disabled = false;
+        if (j.ok) { if (openId === id) { bill = j.result; pctAsk = false; drawBill(); } refresh(true); } else if (!onAuth(j)) msg(j.net ? "No connection. Nothing saved." : j.error);
+      };
+      inn.append(h("div", { class: "mspctw" }, pc.box, h("button", { class: "btn big", onclick: e => save(e.currentTarget, pc.value() || undefined), text: "Save split" }),
+        bill.pct ? h("button", { class: "btn", onclick: e => save(e.currentTarget, null), text: "Pick items instead" }) : null));
+    }
     if (photoData) inn.append(h("img", { class: "msphoto", alt: "Receipt photo", src: "data:image/jpeg;base64," + photoData, onclick: e => e.currentTarget.classList.toggle("full") }));
     if (bill.subtotal && Math.abs(bill.subtotal - c.base) > 1) inn.append(h("p", { class: "unc", text: "Item prices add up to " + rp(c.base) + ", the receipt says " + rp(bill.subtotal) + ". Check the photo." }));
-    if (admin || !LIVE) inn.append(h("div", { class: "msfor" }, h("span", { text: "Tick for" }), [0, 1, 2].map(i => h("button", { class: "msp" + (who === i ? " on" : ""), onclick: () => { tickFor = i; drawBill(); }, text: nm(i) }))));
-    inn.append(h("p", { class: "msnote", text: "Tap your items. Two people on one item split it equally." }));
+    if (bill.pct) inn.append(h("p", { class: "msnote", text: "Split by percent: " + pctText(bill.pct) + ". Items are not picked one by one." }));
+    else if (admin || !LIVE) inn.append(h("div", { class: "msfor" }, h("span", { text: "Tick for" }), [0, 1, 2].map(i => h("button", { class: "msp" + (who === i ? " on" : ""), onclick: () => { tickFor = i; drawBill(); }, text: nm(i) }))));
+    if (!bill.pct) inn.append(h("p", { class: "msnote", text: "Tap your items. Two people on one item split it equally." }));
     // filled in from the food pre-order: shown here only, nothing is sent until Save or a tap
-    const sug = !bill.calc.final && window.APP && APP.suggest ? APP.suggest(bill) : null, no = new Set(ls.get(K.nosug) || []);
+    const sug = !bill.pct && !bill.calc.final && window.APP && APP.suggest ? APP.suggest(bill) : null, no = new Set(ls.get(K.nosug) || []);
     const hint = (ii, ui) => { const u = bill.items[ii].units[ui]; return !sug || u.all ? [] : (sug.by[ii + "." + ui] || []).filter(p => !u.who.includes(p) && !no.has([bill.id, ii, ui, p].join("."))); };
     const todo = [];
     bill.items.forEach((it, ii) => it.units.forEach((u, ui) => { if (hint(ii, ui).includes(who)) todo.push({ api: "tick", id: bill.id, item: ii, unit: ui, name: it.name, on: true, ...(who !== me ? { person: who } : {}) }); }));
@@ -323,7 +334,7 @@
     bill.items.forEach((it, ii) => {
       const row = h("div", { class: "msit" }, h("div", { class: "msith" }, h("b", { text: it.name + (it.qty > 1 ? " ×" + it.qty : "") }), h("span", { text: it.price > 0 ? rp(it.price) : rp(it.price) + " (discount)" })));
       if (sug && sug.hit && sug.unknown[ii]) row.append(h("em", { class: "msnopre", text: "Not in the pre-order" }));
-      if (it.price > 0) row.append(h("div", { class: "msus" }, it.units.map((u, ui) => {
+      if (it.price > 0 && !bill.pct) row.append(h("div", { class: "msus" }, it.units.map((u, ui) => {
         const mine = u.who.includes(who), s = hint(ii, ui), asked = s.includes(who);
         const label = (u.all ? "All 3" : u.who.length ? u.who.map(nm).join(" + ") : s.length ? "" : "Not picked") + (s.length ? (u.who.length ? " · " : "") + "Suggested: " + s.map(nm).join(" + ") : "");
         const forget = () => ls.set(K.nosug, [...no, [bill.id, ii, ui, who].join(".")].slice(-300));
@@ -337,8 +348,8 @@
     const extra = c.total - c.base;
     inn.append(h("div", { class: "rows msfoot" },
       extra ? h("div", null, h("span", { text: "Tax, service, discount" }), h("b", { text: rp(extra) })) : null,
-      [0, 1, 2].map(i => h("div", null, h("span", { text: nm(i) }), h("b", { text: rp(c.shares[i]) }))),
-      h("div", null, h("span", { text: c.final ? "Status" : "Not picked yet" }), h("b", { class: c.final ? "pos" : "", text: c.final ? "Done, everything is picked" : c.open + " · " + rp(c.openAmount) }))));
+      [0, 1, 2].map(i => h("div", null, h("span", { text: nm(i) + (bill.pct ? " " + String(bill.pct[i]).replace(".", ",") + "%" : "") }), h("b", { text: rp(c.shares[i]) }))),
+      h("div", null, h("span", { text: c.final ? "Status" : "Not picked yet" }), h("b", { class: c.final ? "pos" : "", text: c.final ? bill.pct ? "Done, split by percent" : "Done, everything is picked" : c.open + " · " + rp(c.openAmount) }))));
   }
   // ticks and Split by 3 change at once; the calls go to the server one after another
   let confirmed = null, pend = [], running = false;
@@ -507,6 +518,29 @@
     f.hidden = false; inp.focus();
   }
 
+  // ---------- split by percent: type yours, empty fields share what is left ----------
+  function pctBox(total, init) {
+    const box = h("div", { class: "mspct" });
+    const f = [0, 1, 2].map(i => h("input", { type: "text", inputmode: "decimal", maxlength: "5", "aria-label": nm(i) + " percent", value: init ? String(init[i]).replace(".", ",") : "", oninput: () => draw() }));
+    const amt = f.map(() => h("small")), note = h("p", { class: "msnote" });
+    const typed = () => f.map(e => e.value.trim() === "" ? null : +e.value.trim().replace(",", "."));
+    function value() { // three percents that add up to 100, or null
+      const v = typed(), empty = v.filter(x => x === null).length, sum = v.reduce((a, x) => a + (x || 0), 0), left = Math.round((100 - sum) * 100) / 100;
+      if (v.some(x => x !== null && !(x >= 0 && x <= 100)) || left < 0 || (!empty && left)) return null;
+      let e = empty, rest = left; // the last empty field takes the rounding
+      return v.map(x => { if (x !== null) return Math.round(x * 100) / 100; const y = e === 1 ? Math.round(rest * 100) / 100 : Math.round(left / empty * 100) / 100; e--; rest -= y; return y; });
+    }
+    function draw() {
+      const v = value(), t = total(), sum = typed().reduce((a, x) => a + (x || 0), 0);
+      f.forEach((e, i) => { e.placeholder = v ? String(v[i]).replace(".", ",") : "0"; amt[i].textContent = v && t ? rp(Math.round(t * v[i] / 100)) : ""; });
+      note.className = v ? "msnote" : "unc"; note.textContent = v ? "Type one or more. Empty fields share what is left." : isNaN(sum) ? "Numbers only, for example 20 or 12,5." : "Must add up to 100%. Now " + String(Math.round(sum * 100) / 100).replace(".", ",") + "%.";
+    }
+    box.append(...f.map((e, i) => h("label", null, h("span", { text: nm(i) }), h("span", { class: "mspcti" }, e, "%"), amt[i])), note);
+    draw();
+    return { box, value, draw };
+  }
+  const pctText = p => p.map((v, i) => v ? nm(i) + " " + String(v).replace(".", ",") + "%" : "").filter(Boolean).join(", ");
+
   // ---------- Add expenses ----------
   function openManual() {
     if (LIVE && !auth) return openLogin();
@@ -519,12 +553,16 @@
     const pay = h("div", { class: "msfor" }); const shr = h("div", { class: "msfor" });
     const drawP = () => { pay.replaceChildren(h("span", { text: "Paid by" }), ...[0, 1, 2].map(i => h("button", { type: "button", class: "msp" + (payer === i ? " on" : ""), onclick: () => { payer = i; drawP(); }, text: nm(i) }))); shr.replaceChildren(h("span", { text: "Shared by" }), ...[0, 1, 2].map(i => h("button", { type: "button", class: "msp" + (who.has(i) ? " on" : ""), "aria-pressed": who.has(i) ? "true" : "false", onclick: () => { who.has(i) ? who.delete(i) : who.add(i); drawP(); }, text: nm(i) }))); };
     drawP();
+    let byPct = false; const pc = pctBox(() => num(amt.value)), mode = h("div", { class: "msfor" });
+    amt.addEventListener("input", () => pc.draw());
+    const drawM = () => { mode.replaceChildren(h("span", { text: "Split" }), ...["Equally", "By %"].map((t, i) => h("button", { type: "button", class: "msp" + (byPct === !!i ? " on" : ""), "aria-pressed": byPct === !!i ? "true" : "false", onclick: () => { byPct = !!i; drawM(); }, text: t }))); shr.hidden = byPct; pc.box.hidden = !byPct; };
+    drawM();
     const err = h("p", { class: "unc", hidden: true }); const go = h("button", { class: "btn big", type: "submit", text: "Save" });
     inn.append(h("form", { onsubmit: async e => {
-      e.preventDefault(); go.disabled = true; err.hidden = true;
-      const j = await api({ api: "manual", job, name: name.value.trim(), amount: num(amt.value), category: cat.value, payer, who: [...who].sort() }); go.disabled = false;
+      e.preventDefault(); const pct = byPct ? pc.value() : null; if (byPct && !pct) return; go.disabled = true; err.hidden = true;
+      const j = await api({ api: "manual", job, name: name.value.trim(), amount: num(amt.value), category: cat.value, payer, ...(pct ? { pct, who: [0, 1, 2].filter(i => pct[i]) } : { who: [...who].sort() }) }); go.disabled = false;
       if (j.ok) { f.hidden = true; refresh(true); } else if (!onAuth(j)) { err.textContent = j.error; err.hidden = false; }
-    } }, h("h3", { text: "Add expenses" }), h("label", null, "Name", name), h("label", null, "Amount (Rp)", amt), h("label", null, "Category", cat), pay, shr, err, go, h("button", { class: "btn", type: "button", onclick: () => f.hidden = true, text: "Cancel" })));
+    } }, h("h3", { text: "Add expenses" }), h("label", null, "Name", name), h("label", null, "Amount (Rp)", amt), h("label", null, "Category", cat), pay, mode, shr, pc.box, err, go, h("button", { class: "btn", type: "button", onclick: () => f.hidden = true, text: "Cancel" })));
     f.hidden = false;
   }
 
