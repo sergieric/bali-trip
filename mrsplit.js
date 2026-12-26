@@ -557,12 +557,17 @@
     amt.addEventListener("input", () => pc.draw());
     const drawM = () => { mode.replaceChildren(h("span", { text: "Split" }), ...["Equally", "By %"].map((t, i) => h("button", { type: "button", class: "msp" + (byPct === !!i ? " on" : ""), "aria-pressed": byPct === !!i ? "true" : "false", onclick: () => { byPct = !!i; drawM(); }, text: t }))); shr.hidden = byPct; pc.box.hidden = !byPct; };
     drawM();
+    let image = null, reading = false; const ph = h("div", { class: "msact mspic" });
+    const pickPh = async e => { const f0 = e.target.files[0]; e.target.value = ""; if (!f0) return; reading = true; drawPh(); try { image = await shrink(f0); } catch (x) { msg("Photo is too big or broken. Try another photo."); } reading = false; drawPh(); };
+    const cam = h("input", { type: "file", accept: "image/*", capture: "environment", class: "msfile", id: "msmcam", "aria-label": "Take receipt photo", onchange: pickPh }), gal = h("input", { type: "file", accept: "image/*", class: "msfile", id: "msmgal", "aria-label": "Choose receipt photo", onchange: pickPh });
+    const drawPh = () => ph.replaceChildren(...(reading ? [h("span", { class: "msnote", text: "Preparing photo…" })] : [image ? h("img", { class: "rf", alt: "Receipt photo", src: "data:image/jpeg;base64," + image }) : null, h("label", { class: "msp", for: "msmcam" }, "Take photo"), h("label", { class: "msp", for: "msmgal" }, "Choose from gallery"), image ? h("button", { type: "button", class: "msp del", onclick: () => { image = null; drawPh(); }, text: "Remove" }) : null].filter(Boolean)));
+    drawPh();
     const err = h("p", { class: "unc", hidden: true }); const go = h("button", { class: "btn big", type: "submit", text: "Save" });
     inn.append(h("form", { onsubmit: async e => {
-      e.preventDefault(); const pct = byPct ? pc.value() : null; if (byPct && !pct) return; go.disabled = true; err.hidden = true;
-      const j = await api({ api: "manual", job, name: name.value.trim(), amount: num(amt.value), category: cat.value, payer, ...(pct ? { pct, who: [0, 1, 2].filter(i => pct[i]) } : { who: [...who].sort() }) }); go.disabled = false;
+      e.preventDefault(); const pct = byPct ? pc.value() : null; if (byPct && !pct || reading) return; go.disabled = true; go.textContent = "Saving…"; err.hidden = true;
+      const j = await api({ api: "manual", job, name: name.value.trim(), amount: num(amt.value), category: cat.value, payer, ...(pct ? { pct, who: [0, 1, 2].filter(i => pct[i]) } : { who: [...who].sort() }), ...(image ? { image } : {}) }, image ? 90000 : undefined); go.disabled = false; go.textContent = "Save";
       if (j.ok) { f.hidden = true; refresh(true); } else if (!onAuth(j)) { err.textContent = j.error; err.hidden = false; }
-    } }, h("h3", { text: "Add expenses" }), h("label", null, "Name", name), h("label", null, "Amount (Rp)", amt), h("label", null, "Category", cat), pay, mode, shr, pc.box, err, go, h("button", { class: "btn", type: "button", onclick: () => f.hidden = true, text: "Cancel" })));
+    } }, h("h3", { text: "Add expenses" }), h("label", null, "Name", name), h("label", null, "Amount (Rp)", amt), h("label", null, "Category", cat), pay, mode, shr, pc.box, h("div", null, h("span", { class: "msnote", text: "Receipt photo (optional)" }), cam, gal, ph), err, go, h("button", { class: "btn", type: "button", onclick: () => f.hidden = true, text: "Cancel" })));
     f.hidden = false;
   }
 
