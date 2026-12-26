@@ -135,20 +135,32 @@
   // ---------- what my own balance is made of: every amount comes from the server ----------
   function openMine() {
     const y = L.mine, bal = y ? y.balance : L.balance[L.me] || 0, title = bal >= 0 ? "You get" : "You owe";
-    const inn = win(title, h("p", { class: "mscsum" }, h("b", { class: bal >= 0 ? "pos" : "neg", text: rp(Math.abs(bal)) })));
+    const inn = win(title, h("p", { class: "mscsum" }, h("b", { class: bal >= 0 ? "pos" : "neg", text: rp(Math.abs(bal)) }), y ? h("span", { text: "My total expense " + rp(y.share) }) : null));
     if (!y) return inn.append(h("p", { class: "msnote", text: "Tap Refresh and open this again." }));
-    const line = (t, v) => h("div", null, h("span", { text: t }), h("b", { text: v }));
     const minus = v => (v < 0 ? "−" : "") + rp(Math.abs(v));
-    inn.append(h("div", { class: "rows msfoot" },
-      line("My share", "−" + rp(y.share)), line("Already paid", "+" + rp(y.paid)),
-      y.sent ? line("Transfers I made", "+" + rp(y.sent)) : null, y.received ? line("Transfers to me", "−" + rp(y.received)) : null,
-      y.other ? line("Other in the sheet", (y.other < 0 ? "−" : "+") + rp(Math.abs(y.other))) : null, line(title, rp(Math.abs(bal)))));
-    const by = new Map(); y.rows.forEach(r => { if (!by.has(r.category)) by.set(r.category, []); by.get(r.category).push(r); });
-    const sum = rs => rs.reduce((a, r) => a + r.share, 0);
-    let k = 0;
-    [...by].sort((a, b) => sum(b[1]) - sum(a[1])).forEach(([name, rs]) => inn.append(
-      h("h4", { class: "mscat-h" }, h("i", { class: "mscd", style: "background:" + (CAT[name] || MORE[k++ % MORE.length]) }), h("span", { text: name }), h("b", { text: minus(sum(rs)) })),
-      ...rs.map(r => h("details", { class: "mn msmine" }, h("summary", null, h("span", null, r.name, h("small", { text: r.date })), h("b", { text: minus(r.share) })), mineDetail(r, minus)))));
+    // the table: one row per place, sorted the way this phone was last set
+    const cats = {}; y.rows.forEach(r => cats[r.category] = (cats[r.category] || 0) + r.share);
+    const order = Object.keys(cats).sort((a, b) => cats[b] - cats[a]);
+    let k = 0; const col = {}; order.forEach(c => col[c] = CAT[c] || MORE[k++ % MORE.length]);
+    const day = r => { const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(r.date || ""); return m ? +m[3] * 1e4 + +m[2] * 100 + +m[1] : 0; };
+    const short = r => { const d = day(r); return d ? d % 100 + " " + "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ")[Math.floor(d / 100) % 100 - 1] : "–"; };
+    const newest = (a, b) => day(b) - day(a); // rows without a date come last
+    const row = r => h("details", { class: "mst-r" }, h("summary", null,
+      h("span", { class: "mst-cat" }, h("i", { class: "mscd", style: "background:" + col[r.category] }), h("span", { text: r.category })),
+      h("span", { class: "mst-date", text: short(r) }), h("span", { class: "mst-name", text: r.name }), h("b", { text: minus(r.share) })), mineDetail(r, minus));
+    const seg = h("div", { class: "seg mseg", role: "group", "aria-label": "Sort by" }), body = h("div");
+    const set = v => {
+      ls.set("bali.ms.minesort", v);
+      [...seg.children].forEach(x => x.setAttribute("aria-pressed", String(x.dataset.v === v)));
+      body.replaceChildren(...(v === "date" ? y.rows.slice().sort(newest).map(row)
+        : order.flatMap(c => { const rs = y.rows.filter(r => r.category === c).sort(newest); return [...rs.map(row), rs.length > 1 ? h("div", { class: "mst-s" }, h("span", { text: c + " total" }), h("b", { text: minus(cats[c]) })) : null].filter(Boolean); })));
+    };
+    [["category", "By category"], ["date", "By date"]].forEach(([v, t]) => seg.append(h("button", { type: "button", "data-v": v, onclick: () => set(v), text: t })));
+    if (y.rows.length) {
+      set(ls.get("bali.ms.minesort") === "date" ? "date" : "category");
+      inn.append(seg, h("div", { class: "mst-t" }, h("div", { class: "mst-h" }, ...["Category", "Date", "Item", "Amount"].map(t => h("span", { text: t }))), body,
+        h("div", { class: "mst-s all" }, h("span", { text: "My total expense" }), h("b", { text: minus(y.share) }))));
+    }
     if (!y.rows.length) inn.append(h("p", { class: "msnote", text: "Nothing in your share yet." }));
     const open = L.receipts.filter(r => !r.final);
     if (open.length) inn.append(h("h4", { class: "mscat-h" }, h("span", { text: "Not counted yet" })), ...open.map(r =>
