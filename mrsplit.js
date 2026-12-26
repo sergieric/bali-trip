@@ -266,8 +266,8 @@
         const label = (u.all ? "All 3" : u.who.length ? u.who.map(nm).join(" + ") : s.length ? "" : "Not picked") + (s.length ? (u.who.length ? " · " : "") + "Suggested: " + s.map(nm).join(" + ") : "");
         const forget = () => ls.set(K.nosug, [...no, [bill.id, ii, ui, who].join(".")].slice(-300));
         return h("div", { class: "msu" },
-          h("button", { class: "mst" + (mine ? " on" : "") + (u.all ? " all" : "") + (asked ? " sug" : !u.all && !u.who.length ? " open" : ""), disabled: u.all ? true : null, "aria-pressed": mine ? "true" : "false", onclick: () => { if (asked) { forget(); return drawBill(); } if (mine) forget(); sendTick({ api: "tick", id: bill.id, item: ii, unit: ui, name: it.name, on: !mine, ...(who !== me ? { person: who } : {}) }); } },
-            it.units.length > 1 ? (ui + 1) + ". " : "", label),
+          h("button", { class: "mst" + (mine ? " on" : "") + (u.all || u.who.length ? " got" : "") + (asked ? " sug" : !u.all && !u.who.length ? " open" : ""), disabled: u.all ? true : null, "aria-pressed": mine ? "true" : "false", onclick: () => { if (asked) { forget(); return drawBill(); } if (mine) forget(); sendTick({ api: "tick", id: bill.id, item: ii, unit: ui, name: it.name, on: !mine, ...(who !== me ? { person: who } : {}) }); } },
+            u.all || u.who.length ? "✓ " : "", it.units.length > 1 ? (ui + 1) + ". " : "", label),
           h("button", { class: "ms3" + (u.all ? " on" : ""), "aria-pressed": u.all ? "true" : "false", onclick: () => sendTick({ api: "splitAll", id: bill.id, item: ii, unit: ui, name: it.name, on: !u.all }), text: "Split by 3" }));
       })));
       inn.append(row);
