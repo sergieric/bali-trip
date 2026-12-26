@@ -392,7 +392,7 @@ if (typeof document !== "undefined") {
   // ----- Food Pre-order (- / + qty per account) & Restaurant Picks Voting -----
   // Each account writes only to its own shared keys (items.ord_0..2, items.vot_0..2) so 3 phones never overwrite each other!
   // Custom added menu items live in items.madd.
-  const stopKey = (day, it) => day.id + "." + it.id;
+  const stopKey = (day, it) => it.sk || day.id + "." + it.id; // a stop moved to another day keeps its first key (sk), so its orders move along
   // orders are kept per restaurant where there is a choice
   const orderKey = (day, it) => { const o = winner(it); return stopKey(day, it) + (o ? "@" + optId(o) : ""); };
   // what a sheet is about: the stop as it stands, or one of its options (oid). Orders for an option live under stopKey@option.
@@ -1028,6 +1028,8 @@ if (typeof document !== "undefined") {
     editId = id; delArmed = false;
     F("e-title").textContent = id ? "Edit stop" : "Add stop";
     F("f-title").value = it.title || ""; F("f-cat").value = it.snack ? "snack" : it.t; F("f-place").value = it.p || "";
+    F("f-day").innerHTML = D.days.map((d, i) => { const q = dparts(d); return `<option value="${i}">${q.w} ${q.n} ${q.m}</option>`; }).join("");
+    F("f-day").value = dayIx; F("f-day").disabled = !!it.lock;
     F("f-dur").value = it.d == null ? 60 : it.d; F("f-fix").value = it.fix || ""; F("f-by").value = it.by || "";
     F("f-note").value = it.note || ""; F("f-kid").checked = !!it.kid; F("f-out").checked = !!it.out;
     F("f-del").hidden = !id || !!it.lock; F("f-del").textContent = "Delete";
@@ -1051,7 +1053,18 @@ if (typeof document !== "undefined") {
     const nt = F("f-note").value.trim(); if (nt) it.note = nt; else delete it.note;
     if (F("f-kid").checked) it.kid = 1; else delete it.kid;
     if (F("f-out").checked) it.out = 1; else delete it.out;
-    closeEdit(); saveItems(day, items);
+    const to = D.days[+F("f-day").value], moved = to && to !== day && !it.lock;
+    closeEdit();
+    if (moved) putOnDay(day, to, it);
+    saveItems(day, moved ? items.filter(x => x !== it) : items);
+    if (moved) { const q = dparts(to); toast(`Moved to ${q.w} ${q.n} ${q.m}`); if (tab === "map") renderMap(); }
+  }
+  function putOnDay(from, to, it) { // before the last fixed stops of that day, for both groups
+    const L = getItems(to), x = clone(it), key = stopKey(from, it); delete x.g;
+    if (L.some(y => y.id === x.id)) x.id = "u" + Date.now();
+    if (key === to.id + "." + x.id) delete x.sk; else x.sk = key;
+    let at = L.length; while (at && L[at - 1].lock) at--;
+    L.splice(at, 0, x); saveItems(to, L);
   }
   function delEdit() {
     if (!delArmed) { delArmed = true; F("f-del").textContent = "Tap again to delete"; return; }
