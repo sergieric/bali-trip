@@ -144,22 +144,30 @@
     let k = 0; const col = {}; order.forEach(c => col[c] = CAT[c] || MORE[k++ % MORE.length]);
     const day = r => { const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(r.date || ""); return m ? +m[3] * 1e4 + +m[2] * 100 + +m[1] : 0; };
     const short = r => { const d = day(r); return d ? d % 100 + " " + "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ")[Math.floor(d / 100) % 100 - 1] : "–"; };
-    const newest = (a, b) => day(b) - day(a); // rows without a date come last
+    const by = { // dir 1 = earliest or cheapest first; rows without a date always come last
+      date: d => (a, b) => (!day(a) - !day(b)) || d * (day(a) - day(b)),
+      amount: d => (a, b) => d * (a.share - b.share) };
     const row = r => h("details", { class: "mst-r" }, h("summary", null,
       h("span", { class: "mst-cat" }, h("i", { class: "mscd", style: "background:" + col[r.category] }), h("span", { text: r.category })),
       h("span", { class: "mst-date", text: short(r) }), h("span", { class: "mst-name", text: r.name }), h("b", { text: minus(r.share) })), mineDetail(r, minus));
-    const seg = h("div", { class: "seg mseg", role: "group", "aria-label": "Sort by" }), body = h("div");
-    const set = v => {
-      ls.set("bali.ms.minesort", v);
-      [...seg.children].forEach(x => x.setAttribute("aria-pressed", String(x.dataset.v === v)));
-      body.replaceChildren(...(v === "date" ? y.rows.slice().sort(newest).map(row)
-        : order.flatMap(c => { const rs = y.rows.filter(r => r.category === c).sort(newest); return [...rs.map(row), rs.length > 1 ? h("div", { class: "mst-s" }, h("span", { text: c + " total" }), h("b", { text: minus(cats[c]) })) : null].filter(Boolean); })));
+    // tap Category to group or not, tap Date or Amount to sort, tap again to turn the order around
+    const old = ls.get("bali.ms.minetable") || {}, S = { group: old.group !== false, key: old.key === "amount" ? "amount" : "date", dir: old.dir === 1 ? 1 : -1 };
+    const head = h("div", { class: "mst-h" }), body = h("div");
+    const draw = () => {
+      ls.set("bali.ms.minetable", S);
+      const tap = (t, on, mark, label, f) => h("button", { type: "button", "aria-pressed": String(on), "aria-label": label, onclick: () => { f(); draw(); } }, h("span", { text: t }), h("i", { "aria-hidden": "true", text: mark }));
+      const sort = (t, key, up, down) => { const on = S.key === key; return tap(t, on, on ? (S.dir > 0 ? "↑" : "↓") : "↕", t + (on ? ", " + (S.dir > 0 ? up : down) + " first" : "") + ", tap to sort", () => { S.dir = on ? -S.dir : 1; S.key = key; }); };
+      head.replaceChildren(tap("Category", S.group, S.group ? "✓" : "", "Group by category", () => S.group = !S.group),
+        sort("Date", "date", "earliest", "latest"), h("span", { text: "Item" }), sort("Amount", "amount", "cheapest", "most expensive"));
+      const cmp = by[S.key](S.dir), names = S.key === "amount" && S.dir > 0 ? order.slice().reverse() : order;
+      body.className = S.group ? "grp" : "";
+      body.replaceChildren(...(!S.group ? y.rows.slice().sort(cmp).map(row)
+        : names.flatMap(c => [h("div", { class: "mst-g" }, h("i", { class: "mscd", style: "background:" + col[c] }), h("span", { text: c }), h("b", { text: minus(cats[c]) })),
+          ...y.rows.filter(r => r.category === c).sort(cmp).map(row)])));
     };
-    [["category", "By category"], ["date", "By date"]].forEach(([v, t]) => seg.append(h("button", { type: "button", "data-v": v, onclick: () => set(v), text: t })));
     if (y.rows.length) {
-      set(ls.get("bali.ms.minesort") === "date" ? "date" : "category");
-      inn.append(seg, h("div", { class: "mst-t" }, h("div", { class: "mst-h" }, ...["Category", "Date", "Item", "Amount"].map(t => h("span", { text: t }))), body,
-        h("div", { class: "mst-s all" }, h("span", { text: "My total expense" }), h("b", { text: minus(y.share) }))));
+      draw();
+      inn.append(h("div", { class: "mst-t" }, head, body, h("div", { class: "mst-s all" }, h("span", { text: "My total expense" }), h("b", { text: minus(y.share) }))));
     }
     if (!y.rows.length) inn.append(h("p", { class: "msnote", text: "Nothing in your share yet." }));
     const open = L.receipts.filter(r => !r.final);
