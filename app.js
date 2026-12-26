@@ -1105,7 +1105,8 @@ if (typeof document !== "undefined") {
   ["touchstart", "pointerdown"].forEach(n => document.addEventListener(n, e => { downX = xOf(e); }, { capture: true, passive: true }));
   function edgeMove(e) {
     if (!edge) return; const x = xOf(e); if (typeof x !== "number" || e.type === "dragover" && !x && !e.clientY) return;
-    const W = document.documentElement.clientWidth, d = x <= 16 && downX - x >= 12 ? -1 : x >= W - 16 && x - downX >= 12 ? 1 : 0, to = D.days[dayIx + d] ? d : 0;
+    const W = document.documentElement.clientWidth, stay = edge.to ? 16 : 0, // a finger rarely gets closer than 30px to the edge; once lit, a small slip keeps it lit
+      d = x <= 60 + stay && downX - x >= 20 ? -1 : x >= W - 46 - stay && x - downX >= 14 - stay / 2 ? 1 : 0, to = D.days[dayIx + d] ? d : 0;
     if (to === edge.to) return;
     edge.to = to; if (to) buzz();
     F("edge").querySelectorAll("span").forEach(s => s.classList.toggle("on", +s.dataset.d === to));
