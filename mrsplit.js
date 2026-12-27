@@ -65,8 +65,8 @@
       L.openItems && L.openItems.length ? h("button", { class: "msp warnb", onclick: openUnpicked, text: "Not picked yet (" + L.openItems.length + ")" }) : null));
     b.append(h("button", { class: "btn big", onclick: openManual, text: "Add" }));
     if (!L.receipts.length) { b.append(h("p", { class: "msnote", text: "No bills yet. Scan a receipt to start." })); return; }
-    b.append(h("ul", { class: "recent" }, L.receipts.map(r => h("li", { class: "msrow", role: "button", tabindex: "0", onclick: () => openBill(r.id), onkeydown: e => e.key === "Enter" && openBill(r.id) },
-      thumb(r), h("div", null, h("b", { text: r.merchant }), h("span", { text: (r.date || "") + " · paid by " + nm(r.payer) }),
+    b.append(h("ul", { class: "recent" }, L.receipts.map(r => h("li", { class: "msrow", role: "button", tabindex: "0", onclick: () => openBill(r.id), onkeydown: e => e.key === "Enter" && e.target === e.currentTarget && openBill(r.id) },
+      h("button", { type: "button", class: "msph", "aria-label": "Photos of " + r.merchant, onclick: e => { e.stopPropagation(); openPhotos(r); } }, thumb(r)), h("div", null, h("b", { text: r.merchant }), h("span", { text: (r.date || "") + " · paid by " + nm(r.payer) }),
         r.final ? h("span", { class: "msdone", text: "Done · yours " + rp(r.mine) }) : h("em", { text: r.open + " item" + (r.open > 1 ? "s" : "") + " not picked yet" })),
       h("b", { text: rp(r.total) })))));
   }
@@ -280,6 +280,15 @@
   }
 
   // ---------- bill sheet ----------
+  async function openPhotos(r) { // the picture on a row: photos of the food or place; the rest of the row opens the bill
+    if (!window.APP || !APP.showBillPhotos) return openBill(r.id);
+    const info = { id: r.id, merchant: r.merchant, date: r.date, own: r.pic && thumbs[r.id] ? thumbs[r.id].data : null };
+    APP.showBillPhotos(info); // the place is known at once; dishes and a newer own photo follow
+    const [j, p] = await Promise.all([api({ api: "get", id: r.id }), r.pic && !(thumbs[r.id] && thumbs[r.id].v === r.pic) ? api({ api: "billPic", id: r.id }) : null]);
+    if (p && p.ok) info.own = p.result.data;
+    if (j.ok) info.items = j.result.items;
+    if ((j.ok || p && p.ok) && APP.billShown(r.id)) APP.showBillPhotos(info);
+  }
   async function openBill(id) {
     openId = id; bill = null; photoData = null; photoEl = null; delAsk = false; picAsk = false; pctAsk = false; const m = document.getElementById("msb"); m.hidden = false; drawBill();
     const j = await api({ api: "get", id }); if (openId !== id) return;

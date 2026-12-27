@@ -577,6 +577,28 @@ if (typeof document !== "undefined") {
     return best;
   }
 
+  // photos for one bill: its own photo, then the dishes on it, then the place (the stop of that day first, then any place)
+  function billPhotos(bill) {
+    const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(bill.date || ""), M = D.menus || {}, G = D.gal || {};
+    const shop = String(bill.merchant).replace(/\(.*?\)/g, ""), same = names => names.some(n => n && samePlace(n, shop)); // "(Minum)" is a note, not the name
+    const at = m ? Math.round((Date.UTC(+m[3], m[2] - 1, +m[1]) - DAY0) / 864e5) : -1;
+    let stop = null, p = null;
+    [D.days[at], ...D.days].some(day => day && getItems(day).some(raw => {
+      const o = optsOf(raw).find(o => same([o.name, (M[o.p] || {}).name]));
+      if (o) { p = o.p; if (p === raw.p) stop = raw; return true; } // the stop's own picture is of its planned place only
+      if (choices(raw) || !same([(M[raw.p] || {}).name, (D.places[raw.p] || [])[0], raw.title])) return false;
+      stop = raw; p = raw.p; return true;
+    }));
+    if (!stop && !p) p = Object.keys(D.places).find(k => same([(M[k] || {}).name, D.places[k][0]]));
+    const menu = M[p] || {}, names = (bill.items || []).map(i => words(i.name));
+    const dishes = [].concat(menu.food || [], menu.snack || [], menu.drink || [])
+      .filter(d => d.ph && d.ph.f && names.some(w => likeness(words(d.n), w) >= 0.7)).map(d => [d.ph.f, d.n, d.ph.c || "", 1, d.ph.u]);
+    const place = stop ? galList(stop).filter(g => !g.post) : G[p] || [];
+    return (bill.own ? [["data:image/jpeg;base64," + bill.own, bill.merchant, ""]] : []).concat(dishes, place);
+  }
+  function showBillPhotos(bill) { showPhotos({ title: bill.merchant, bill: bill.id }, billPhotos(bill)); }
+  const billShown = id => !!gal && !F("gal").hidden && gal.it.bill === id;
+
   function renderTrip() {
     const now = Date.now(), dayMs = 864e5, start = DAY0 - 7 * 36e5, n = D.days.length;
     let label, pct;
@@ -739,8 +761,9 @@ if (typeof document !== "undefined") {
   function galStep(d) { if (!gal) return; gal.k = (gal.k + d + gal.L.length) % gal.L.length; drawGallery(); }
   function drawGallery() {
     const g = gal.L[gal.k], ex = D.galNote && D.galNote[gal.it.img];
+    if (!g) { F("gal").querySelector(".in").innerHTML = `<div class="gh"><b>${esc(gal.it.title)}</b><button class="gx btn" aria-label="Close">${I("x")}</button></div><p class="gnote">Belum ada foto untuk tempat atau makanan ini.</p>`; return; }
     F("gal").querySelector(".in").innerHTML = `<div class="gh"><b>${esc(gal.it.title)}</b><button class="gx btn" aria-label="Close">${I("x")}</button></div>
-      <div class="gi">${g.post ? `<a class="gpost" href="${esc(g.post.url)}" target="_blank" rel="noopener"><b>${esc(g.post.platform || "Post")}</b><span>${esc(g.post.what || gal.it.title)}</span><small>${esc([g.post.account, g.post.date].filter(Boolean).join(" · "))}</small><em>Open post</em></a>` : g[3] ? `<img data-pic="${esc(g[0])}" alt="${esc(g[1] || gal.it.title)}" hidden><span class="gwait">Loading photo…</span>` : `<img src="img/${esc(g[0])}.jpg" alt="${esc(g[1] || gal.it.title)}">`}${gal.L.length > 1 ? `<button class="gp" aria-label="Previous">${I("left")}</button><button class="gn" aria-label="Next">${I("right")}</button>` : ""}</div>
+      <div class="gi">${g.post ? `<a class="gpost" href="${esc(g.post.url)}" target="_blank" rel="noopener"><b>${esc(g.post.platform || "Post")}</b><span>${esc(g.post.what || gal.it.title)}</span><small>${esc([g.post.account, g.post.date].filter(Boolean).join(" · "))}</small><em>Open post</em></a>` : g[3] ? `<img data-pic="${esc(g[0])}" alt="${esc(g[1] || gal.it.title)}" hidden><span class="gwait">Loading photo…</span>` : `<img src="${/^data:/.test(g[0]) ? esc(g[0]) : "img/" + esc(g[0]) + ".jpg"}" alt="${esc(g[1] || gal.it.title)}">`}${gal.L.length > 1 ? `<button class="gp" aria-label="Previous">${I("left")}</button><button class="gn" aria-label="Next">${I("right")}</button>` : ""}</div>
       <p class="gcap">${g[1] ? esc(g[1]) : ""}${g[2] ? `<span>${esc(g[2])}</span>` : ""}${/^https:\/\//.test(g[4] || "") ? `<span><a href="${esc(g[4])}" target="_blank" rel="noopener">Sumber foto</a></span>` : ""}</p>
       ${gal.L.length > 1 ? `<div class="gd">${gal.L.map((_, i) => `<i class="${i === gal.k ? "on" : ""}"></i>`).join("")}</div>` : ""}
       ${ex ? `<p class="gnote">${esc(ex)}</p>` : ""}
@@ -1420,7 +1443,7 @@ if (typeof document !== "undefined") {
   const arrive = () => { fromLink(); checkAsk(); };
   addEventListener("hashchange", fromLink); document.addEventListener("visibilitychange", checkAsk);
 
-  window.APP = { suggest: suggestFor, orders, refresh() { fillPlaces(); renderDates(); renderDay(); if (tab === "map") renderMap(); if (!$("#x-contacts .ctadd[open]")) renderContacts(); if (infoId && !F("info").hidden) reInfo(); if (pickState && !F("pick").hidden && !(document.activeElement && document.activeElement.closest("#f-pcust"))) drawPick(); if (pickState && !F("recap").hidden) drawRecap(); arrive(); } };
+  window.APP = { suggest: suggestFor, orders, showBillPhotos, billShown, refresh() { fillPlaces(); renderDates(); renderDay(); if (tab === "map") renderMap(); if (!$("#x-contacts .ctadd[open]")) renderContacts(); if (infoId && !F("info").hidden) reInfo(); if (pickState && !F("pick").hidden && !(document.activeElement && document.activeElement.closest("#f-pcust"))) drawPick(); if (pickState && !F("recap").hidden) drawRecap(); arrive(); } };
   freshWx(); setInterval(freshWx, 6e5); document.addEventListener("visibilitychange", freshWx); addEventListener("online", freshWx);
   window.addEventListener("load", initSort);
   setTimeout(arrive);
