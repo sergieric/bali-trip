@@ -324,24 +324,24 @@
     if (!bill.pct) inn.append(h("p", { class: "msnote", text: "Tap your items. Two people on one item split it equally." }));
     // filled in from the food pre-order: shown here only, nothing is sent until Save or a tap
     const sug = !bill.pct && !bill.calc.final && window.APP && APP.suggest ? APP.suggest(bill) : null, no = new Set(ls.get(K.nosug) || []);
-    const hint = (ii, ui) => { const u = bill.items[ii].units[ui]; return !sug || u.all ? [] : (sug.by[ii + "." + ui] || []).filter(p => !u.who.includes(p) && !no.has([bill.id, ii, ui, p].join("."))); };
+    const hint = (ii, ui) => { const u = bill.items[ii].units[ui]; return !sug || u.all ? [] : (sug.by[ii + "." + ui] || []).filter(p => !u.who.includes(p) && !(p === 3 && u.who.length) && !no.has([bill.id, ii, ui, p].join("."))); };
     const todo = [];
-    bill.items.forEach((it, ii) => it.units.forEach((u, ui) => { if (hint(ii, ui).includes(who)) todo.push({ api: "tick", id: bill.id, item: ii, unit: ui, name: it.name, on: true, ...(who !== me ? { person: who } : {}) }); }));
+    bill.items.forEach((it, ii) => it.units.forEach((u, ui) => { const s = hint(ii, ui), op = { id: bill.id, item: ii, unit: ui, name: it.name, on: true }; if (s.includes(3)) todo.push({ api: "splitAll", ...op }); else if (s.includes(who)) todo.push({ api: "tick", ...op, ...(who !== me ? { person: who } : {}) }); }));
     if (sug && (sug.hit || sug.missing.length)) inn.append(h("div", { class: "mssug" },
       h("p", { text: "Matched to the food pre-order at " + sug.name + ". Suggestions are not saved until you tap Save. Tap a suggested item to remove it." }),
-      todo.length ? h("button", { class: "btn big", onclick: () => todo.forEach(sendTick), text: (who === me ? "Save my picks" : "Save picks for " + nm(who)) + " (" + todo.length + ")" }) : null,
+      todo.length ? h("button", { class: "btn big", onclick: () => todo.forEach(sendTick), text: (todo.some(o => o.api === "splitAll") ? "Save picks" : who === me ? "Save my picks" : "Save picks for " + nm(who)) + " (" + todo.length + ")" }) : null,
       sug.missing.length ? h("p", { class: "unc", text: "Pre-ordered but not on this receipt: " + sug.missing.map(x => x.n + " ×" + x.q).join(", ") }) : null));
     bill.items.forEach((it, ii) => {
       const row = h("div", { class: "msit" }, h("div", { class: "msith" }, h("b", { text: it.name + (it.qty > 1 ? " ×" + it.qty : "") }), h("span", { text: it.price > 0 ? rp(it.price) : rp(it.price) + " (discount)" })));
       if (sug && sug.hit && sug.unknown[ii]) row.append(h("em", { class: "msnopre", text: "Not in the pre-order" }));
       if (it.price > 0 && !bill.pct) row.append(h("div", { class: "msus" }, it.units.map((u, ui) => {
-        const mine = u.who.includes(who), s = hint(ii, ui), asked = s.includes(who);
-        const label = (u.all ? "All 3" : u.who.length ? u.who.map(nm).join(" + ") : s.length ? "" : "Not picked") + (s.length ? (u.who.length ? " · " : "") + "Suggested: " + s.map(nm).join(" + ") : "");
-        const forget = () => ls.set(K.nosug, [...no, [bill.id, ii, ui, who].join(".")].slice(-300));
+        const mine = u.who.includes(who), s = hint(ii, ui), pm = s.includes(3), asked = pm || s.includes(who); // 3: Papa Mama, saved as Split by 3
+        const label = (u.all ? "All 3" : u.who.length ? u.who.map(nm).join(" + ") : s.length ? "" : "Not picked") + (s.length ? (u.who.length ? " · " : "") + "Suggested: " + s.map(p => p === 3 ? "Papa Mama, split by 3" : nm(p)).join(" + ") : "");
+        const forget = () => ls.set(K.nosug, [...no, [bill.id, ii, ui, pm ? 3 : who].join(".")].slice(-300));
         return h("div", { class: "msu" },
           h("button", { class: "mst" + (mine ? " on" : "") + (u.all || u.who.length ? " got" : "") + (asked ? " sug" : !u.all && !u.who.length ? " open" : ""), disabled: u.all ? true : null, "aria-pressed": mine ? "true" : "false", onclick: () => { if (asked) { forget(); return drawBill(); } if (mine) forget(); sendTick({ api: "tick", id: bill.id, item: ii, unit: ui, name: it.name, on: !mine, ...(who !== me ? { person: who } : {}) }); } },
             u.all || u.who.length ? "✓ " : "", it.units.length > 1 ? (ui + 1) + ". " : "", label),
-          h("button", { class: "ms3" + (u.all ? " on" : ""), "aria-pressed": u.all ? "true" : "false", onclick: () => sendTick({ api: "splitAll", id: bill.id, item: ii, unit: ui, name: it.name, on: !u.all }), text: "Split by 3" }));
+          h("button", { class: "ms3" + (u.all ? " on" : pm ? " sug" : ""), "aria-pressed": u.all ? "true" : "false", onclick: () => sendTick({ api: "splitAll", id: bill.id, item: ii, unit: ui, name: it.name, on: !u.all }), text: "Split by 3" }));
       })));
       inn.append(row);
     });

@@ -83,7 +83,7 @@
         const newer = queue[key] !== q; // changed again while this was on its way
         if (!newer) { delete queue[key]; put(K.queue, queue); }
         const cur = j.ok && j.result.conflict ? j.result.current : null;
-        if (cur && /^items\.ord_[0-2]$/.test(key)) {
+        if (cur && /^items\.ord_[0-3]$/.test(key)) {
           const merged = mergeOrders(q.from, (newer ? queue[key] : q).value, cur.value);
           delete queue[key]; applyEdits({ [key]: cur });
           if (JSON.stringify(merged) !== JSON.stringify(cur.value)) {

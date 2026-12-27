@@ -152,14 +152,16 @@ function suggestPicks(items, dishes) {
     const units = [];
     lines[k].sort((a, b) => b.score - a.score || a.ii - b.ii).forEach(l => l.it.units.forEach((u, ui) => units.push({ u, key: l.ii + "." + ui })));
     if (!units.length) { if (d.q.some(n => n > 0)) missing.push({ n: d.n, q: d.q.reduce((a, n) => a + n, 0) }); return; }
-    const need = d.q.map((n, p) => n - units.filter(x => x.u.all || x.u.who.includes(p)).length);
+    // order 3 is Papa Mama: no account, so their portion is a unit split by 3, never shared with one person's
+    const all = units.filter(x => x.u.all).length, spare = Math.max(0, all - (d.q[3] || 0));
+    const need = d.q.map((n, p) => p === 3 ? n - all : n - units.filter(x => !x.u.all && x.u.who.includes(p)).length - spare);
     const put = (x, p) => { (by[x.key] = by[x.key] || []).push(p); need[p]--; };
     for (let more = true; more;) { // one each in turn, so a short receipt does not give everything to the first person
       more = false;
       need.forEach((n, p) => {
         if (n <= 0) return;
         const x = units.find(y => !y.u.all && !y.u.who.length && !by[y.key])
-          || units.find(y => !y.u.all && (by[y.key] || y.u.who.length) && !(by[y.key] || []).includes(p) && !y.u.who.includes(p) && y.u.who.every(i => d.q[i] > 0)); // fewer on the bill than ordered: shared
+          || p !== 3 && units.find(y => !y.u.all && (by[y.key] || y.u.who.length) && !(by[y.key] || []).includes(p) && !(by[y.key] || []).includes(3) && !y.u.who.includes(p) && y.u.who.every(i => d.q[i] > 0)); // fewer on the bill than ordered: shared
         if (x) { put(x, p); more = true; }
       });
     }
@@ -332,7 +334,7 @@ if (typeof document !== "undefined") {
     const a = store.get("ms.auth") || {}, l = store.get("ms.list") || {};
     const names = (Array.isArray(l.names) && l.names.length ? l.names : Array.isArray(a.names) && a.names.length ? a.names : ["Account 1", "Account 2", "Account 3"]).slice(0, 3);
     const me = typeof a.me === "number" && a.me >= 0 && a.me < 3 ? a.me : 0;
-    return { me, names, nm: i => names[i] || ("#" + (i + 1)) };
+    return { me, names, nm: i => i === 3 ? "Papa Mama" : names[i] || ("#" + (i + 1)) };
   }
 
   // ----- shared custom places from Google Maps search (items.places) -----
@@ -417,6 +419,7 @@ if (typeof document !== "undefined") {
   // ----- Food Pre-order (- / + qty per account) & Restaurant Picks Voting -----
   // Each account has its own shared keys (items.ord_0..2, items.vot_0..2). Votes are written only by their owner; an order can be
   // picked for someone else, so boot.js merges two phones' changes to the same items.ord key.
+  // items.ord_3 is Papa Mama: an order only, with no account, vote or share of its own.
   // Custom added menu items live in items.madd.
   const stopKey = (day, it) => it.sk || day.id + "." + it.id; // a stop moved to another day keeps its first key (sk), so its orders move along
   // orders are kept per restaurant where there is a choice
@@ -459,9 +462,10 @@ if (typeof document !== "undefined") {
     return { foods, drinks, all: foods.concat(drinks), found: m.found !== false && (foods.length > 0 || drinks.length > 0) };
   }
 
+  const ORD = [0, 1, 2, 3]; // whose orders: the three accounts and Papa Mama
   function orderStats(sk, it) {
     const A = authInfo(), cat = menuCatalog(sk, it);
-    const perAcc = [0, 1, 2].map(i => {
+    const perAcc = ORD.map(i => {
       const raw = ((store.get("items.ord_" + i) || {})[sk]) || {}, out = {};
       cat.all.forEach(m => { const n = Math.max(0, parseInt(raw[m.id] !== undefined ? raw[m.id] : raw[m.alt], 10) || 0); if (n) out[m.id] = n; });
       return out;
@@ -469,11 +473,11 @@ if (typeof document !== "undefined") {
     const foods = [], drinks = [];
     let foodN = 0, drinkN = 0, totalRp = 0;
     cat.all.forEach(item => {
-      const q = [0, 1, 2].map(i => perAcc[i][item.id] || 0);
-      const sum = q[0] + q[1] + q[2];
+      const q = ORD.map(i => perAcc[i][item.id] || 0);
+      const sum = q.reduce((a, n) => a + n, 0);
       if (sum > 0) {
         if (typeof item.p === "number") totalRp += sum * item.p;
-        const who = [0, 1, 2].map(i => q[i] > 0 ? `${A.nm(i)} (${q[i]})` : "").filter(Boolean).join(", ");
+        const who = ORD.map(i => q[i] > 0 ? `${A.nm(i)} (${q[i]})` : "").filter(Boolean).join(", ");
         const entry = { item, q, sum, who };
         if (item.kind === "drink") { drinks.push(entry); drinkN += sum; }
         else { foods.push(entry); foodN += sum; }
@@ -531,7 +535,7 @@ if (typeof document !== "undefined") {
 
   // ----- food order report (Expenses tab): every stop or option that has an order, by date. A report only, never part of the expense totals -----
   function orders() {
-    const keys = [...new Set([0, 1, 2].flatMap(i => Object.keys(store.get("items.ord_" + i) || {})))];
+    const keys = [...new Set(ORD.flatMap(i => Object.keys(store.get("items.ord_" + i) || {})))];
     return D.days.flatMap((day, di) => getItems(day).flatMap(raw => {
       const pre = stopKey(day, raw), p = dparts(day);
       return keys.filter(k => k === pre || k.startsWith(pre + "@")).map(k => {
@@ -859,7 +863,7 @@ if (typeof document !== "undefined") {
   const pickWho = () => pickState && pickState.who != null ? pickState.who : authInfo().me; // whose portions the buttons change
   function drawDishRow(m, os) {
     const me = pickWho(), myQty = Math.max(0, parseInt((os.perAcc[me] || {})[m.id], 10) || 0);
-    const tags = [0, 1, 2].map(i => {
+    const tags = ORD.map(i => {
       const q = Math.max(0, parseInt((os.perAcc[i] || {})[m.id], 10) || 0);
       return q > 0 ? `<span class="vtag${i === me ? " me" : ""}">${esc(os.A.nm(i))} ${q}</span>` : "";
     }).filter(Boolean).join(" ");
@@ -895,7 +899,7 @@ if (typeof document !== "undefined") {
       <p class="when">${esc(it.rest || (Q ? Q[0] : it.title))} · pesan dulu dari HP</p>
       <button type="button" class="msp" data-share="${esc(it.id)}">${I("share")}Share</button>
       ${choices(it) ? `<button type="button" class="msp" data-openpick="vote" data-id="${esc(it.id)}">Ganti vote</button>` : ""}
-      <div class="msfor"><span>Pilih untuk</span>${[me, ...[0, 1, 2].filter(i => i !== me)].map(i => `<button type="button" class="msp${i === who ? " on" : ""}" data-who="${i}" aria-pressed="${i === who}">${esc(os.A.nm(i))}</button>`).join("")}</div>
+      <div class="msfor"><span>Pilih untuk</span>${[me, ...ORD.filter(i => i !== me)].map(i => `<button type="button" class="msp${i === who ? " on" : ""}" data-who="${i}" aria-pressed="${i === who}">${esc(os.A.nm(i))}</button>`).join("")}</div>
       ${recapBtn}
       ${Object.keys(os.perAcc[who]).length ? `<button type="button" class="msp" data-clear>Kosongkan ${who === me ? "pilihanku" : "pilihan " + esc(os.A.nm(who))}</button>` : cleared && cleared.sk === sk && cleared.who === who ? `<p class="mnote">${who === me ? "Pilihanmu" : "Pilihan " + esc(os.A.nm(who))} dikosongkan. <button type="button" class="msp" data-unclear>Urungkan</button></p>` : ""}
       <div class="pflt" role="group" aria-label="Kategori">${[["all", "Semua"], ["food", "Makanan"], ["drink", "Minuman"]].map(([k, t]) => `<button type="button" class="msp${k === cat ? " on" : ""}" data-pf="${k}" aria-pressed="${k === cat}">${t}</button>`).join("")}</div>
