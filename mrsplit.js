@@ -24,6 +24,9 @@
 
   let auth = LIVE ? ls.get(K.auth) : { token: "sample", me: BALI.msDemo.me, names: BALI.msDemo.names };
   let photoData = null, delAsk = false, pctAsk = false;
+  // the photo is one element kept across redraws, so an enlarged photo stays enlarged; drawn: what the open window shows
+  let photoEl = null, drawn = "";
+  const sig = b => JSON.stringify([b, window.APP && APP.suggest ? APP.suggest(b) : null]);
   let L = ls.get(K.list) && LIVE ? ls.get(K.list) : null, offline = false, seq = 0, busy = 0, openId = null, bill = null, tickFor = null;
   const names = () => (L && L.names) || (auth && auth.names) || ["1", "2", "3", "4"];
   const nm = i => names()[i] || "?";
@@ -71,7 +74,7 @@
     if (LIVE && !auth) return render();
     if (!force && (document.hidden || busy || formOpen())) return;
     const my = ++seq;
-    if (openId) { const j = await api({ api: "get", id: openId }); if (my !== seq || busy) return; if (j.ok) { bill = j.result; drawBill(); } else if (!onAuth(j) && !j.net) msg(j.error); }
+    if (openId) { const j = await api({ api: "get", id: openId }); if (my !== seq || busy) return; if (j.ok) { if (!bill || sig(j.result) !== drawn) { bill = j.result; drawBill(); } } else if (!onAuth(j) && !j.net) msg(j.error); }
     const j = await api({ api: "list" }); if (my !== seq) return;
     if (j.ok) setList(j.result); else onAuth(j);
     render(); askAccount();
@@ -278,7 +281,7 @@
 
   // ---------- bill sheet ----------
   async function openBill(id) {
-    openId = id; bill = null; photoData = null; delAsk = false; picAsk = false; pctAsk = false; const m = document.getElementById("msb"); m.hidden = false; drawBill();
+    openId = id; bill = null; photoData = null; photoEl = null; delAsk = false; picAsk = false; pctAsk = false; const m = document.getElementById("msb"); m.hidden = false; drawBill();
     const j = await api({ api: "get", id }); if (openId !== id) return;
     if (j.ok) { bill = j.result; drawBill(); loadPhoto(id); } else if (!onAuth(j)) msg(j.error);
   }
@@ -289,7 +292,7 @@
   const photos = {}; // for this visit only
   function closeBill() { document.getElementById("msb").hidden = true; openId = null; bill = null; }
   function drawBill() {
-    const inn = document.querySelector("#msb .in"); inn.replaceChildren();
+    const inn = document.querySelector("#msb .in"), top = inn.scrollTop; inn.replaceChildren();
     inn.append(h("div", { class: "gh" }, h("b", { text: bill ? bill.merchant : "Loading…" }), h("button", { class: "gx btn", "aria-label": "Close", onclick: closeBill, text: "×" })));
     if (!bill) return;
     const me = auth.me, c = bill.calc, admin = me === 0 && LIVE;
@@ -317,7 +320,7 @@
       inn.append(h("div", { class: "mspctw" }, pc.box, h("button", { class: "btn big", onclick: e => save(e.currentTarget, pc.value() || undefined), text: "Save split" }),
         bill.pct ? h("button", { class: "btn", onclick: e => save(e.currentTarget, null), text: "Pick items instead" }) : null));
     }
-    if (photoData) inn.append(h("img", { class: "msphoto", alt: "Receipt photo", src: "data:image/jpeg;base64," + photoData, onclick: e => e.currentTarget.classList.toggle("full") }));
+    if (photoData) inn.append(photoEl = photoEl || h("img", { class: "msphoto", alt: "Receipt photo", src: "data:image/jpeg;base64," + photoData, onclick: e => e.currentTarget.classList.toggle("full") }));
     if (bill.subtotal && Math.abs(bill.subtotal - c.base) > 1) inn.append(h("p", { class: "unc", text: "Item prices add up to " + rp(c.base) + ", the receipt says " + rp(bill.subtotal) + ". Check the photo." }));
     if (bill.pct) inn.append(h("p", { class: "msnote", text: "Split by percent: " + pctText(bill.pct) + ". Items are not picked one by one." }));
     else if (admin || !LIVE) inn.append(h("div", { class: "msfor" }, h("span", { text: "Tick for" }), [0, 1, 2].map(i => h("button", { class: "msp" + (who === i ? " on" : ""), onclick: () => { tickFor = i; drawBill(); }, text: nm(i) }))));
@@ -350,6 +353,7 @@
       extra ? h("div", null, h("span", { text: "Tax, service, discount" }), h("b", { text: rp(extra) })) : null,
       [0, 1, 2].map(i => h("div", null, h("span", { text: nm(i) + (bill.pct ? " " + String(bill.pct[i]).replace(".", ",") + "%" : "") }), h("b", { text: rp(c.shares[i]) }))),
       h("div", null, h("span", { text: c.final ? "Status" : "Not picked yet" }), h("b", { class: c.final ? "pos" : "", text: c.final ? bill.pct ? "Done, split by percent" : "Done, everything is picked" : c.open + " · " + rp(c.openAmount) }))));
+    inn.scrollTop = top; drawn = sig(bill);
   }
   // ticks and Split by 3 change at once; the calls go to the server one after another
   let confirmed = null, pend = [], running = false;
@@ -382,7 +386,7 @@
     running = false; busy--; if (openId) drawBill(); refresh(true);
   }
   async function showPhoto() {
-    if (photoData) { photoData = null; return drawBill(); }
+    if (photoData) { photoData = photoEl = null; return drawBill(); }
     const id = bill.id, j = photos[id] ? { ok: true, result: { data: photos[id] } } : await api({ api: "photo", id });
     if (j.ok) { photos[id] = photoData = j.result.data; drawBill(); } else if (!onAuth(j)) msg(j.error);
   }
