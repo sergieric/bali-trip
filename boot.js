@@ -57,7 +57,21 @@
     Storage.prototype.setItem = function (k, v) { raw.set.call(this, k, v); const m = this === localStorage && !applying && SHARED.exec(k); if (m) mark(m[1], JSON.parse(v)); };
     Storage.prototype.removeItem = function (k) { raw.del.call(this, k); const m = this === localStorage && !applying && SHARED.exec(k); if (m) mark(m[1], null); };
   }
-  function mark(key, value) { queue[key] = { value, base: (trip.edits[key] || {}).v || 0 }; put(K.queue, queue); clearTimeout(mark.t); mark.t = setTimeout(push, 800); }
+  // "from" is what the phone had before its first unsent change, to know which dishes it changed
+  function mark(key, value) { const e = trip.edits[key] || {}; queue[key] = { value, base: e.v || 0, from: queue[key] ? queue[key].from : e.value }; put(K.queue, queue); clearTimeout(mark.t); mark.t = setTimeout(push, 800); }
+  // two phones changed one person's order: keep theirs, then put this phone's changed dishes on top
+  function mergeOrders(from, mine, theirs) {
+    from = from || {}; mine = mine || {}; const out = JSON.parse(JSON.stringify(theirs || {}));
+    for (const sk of new Set([...Object.keys(from), ...Object.keys(mine)])) {
+      const a = from[sk] || {}, b = mine[sk] || {};
+      for (const d of new Set([...Object.keys(a), ...Object.keys(b)])) {
+        if (a[d] === b[d]) continue;
+        out[sk] = out[sk] || {}; if (b[d]) out[sk][d] = b[d]; else delete out[sk][d];
+      }
+      if (out[sk] && !Object.keys(out[sk]).length) delete out[sk];
+    }
+    return Object.keys(out).length ? out : null;
+  }
   async function push() {
     if (pushing) return; pushing = true;
     try {
@@ -69,6 +83,16 @@
         const newer = queue[key] !== q; // changed again while this was on its way
         if (!newer) { delete queue[key]; put(K.queue, queue); }
         const cur = j.ok && j.result.conflict ? j.result.current : null;
+        if (cur && /^items\.ord_[0-2]$/.test(key)) {
+          const merged = mergeOrders(q.from, (newer ? queue[key] : q).value, cur.value);
+          delete queue[key]; applyEdits({ [key]: cur });
+          if (JSON.stringify(merged) !== JSON.stringify(cur.value)) {
+            queue[key] = { value: merged, base: cur.v, from: cur.value };
+            try { if (merged) raw.set.call(localStorage, "bali." + key, JSON.stringify(merged)); else raw.del.call(localStorage, "bali." + key); } catch (e) {}
+            clearTimeout(mark.t); mark.t = setTimeout(push, 800);
+          }
+          put(K.queue, queue); window.APP && APP.refresh(); continue;
+        }
         // "look at this" from a share: the newest one wins, so send it again on top of the other
         if (cur && key === "items.ask") { queue[key] = { value: newer ? queue[key].value : q.value, base: cur.v }; put(K.queue, queue); clearTimeout(mark.t); mark.t = setTimeout(push, 800); continue; }
         // a conflict holding what we sent means an earlier try was saved and only the answer got lost
@@ -76,7 +100,7 @@
         else if (j.ok) {
           const v = cur ? cur.v : j.result.v; trip.edits[key] = { value: q.value, v };
           if (!cur) trip.rev = Math.max(trip.rev || 0, j.result.rev || 0);
-          if (newer) { queue[key].base = v; put(K.queue, queue); clearTimeout(mark.t); mark.t = setTimeout(push, 800); }
+          if (newer) { queue[key].base = v; queue[key].from = q.value; put(K.queue, queue); clearTimeout(mark.t); mark.t = setTimeout(push, 800); }
         }
         else toast(j.error || "Could not save the change.");
       }

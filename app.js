@@ -415,7 +415,8 @@ if (typeof document !== "undefined") {
   }
 
   // ----- Food Pre-order (- / + qty per account) & Restaurant Picks Voting -----
-  // Each account writes only to its own shared keys (items.ord_0..2, items.vot_0..2) so 3 phones never overwrite each other!
+  // Each account has its own shared keys (items.ord_0..2, items.vot_0..2). Votes are written only by their owner; an order can be
+  // picked for someone else, so boot.js merges two phones' changes to the same items.ord key.
   // Custom added menu items live in items.madd.
   const stopKey = (day, it) => it.sk || day.id + "." + it.id; // a stop moved to another day keeps its first key (sk), so its orders move along
   // orders are kept per restaurant where there is a choice
@@ -481,29 +482,29 @@ if (typeof document !== "undefined") {
     return { A, cat, perAcc, foods, drinks, foodN, drinkN, totalN: foodN + drinkN, totalRp };
   }
 
-  // my own order for one restaurant; nothing here ever writes another account's key
-  function writeMyOrder(sk, order) {
-    const key = mine("items.ord"), all = Object.assign({}, store.get(key) || {});
+  // one person's order for one restaurant
+  function writeOrder(who, sk, order) {
+    const key = "items.ord_" + who, all = Object.assign({}, store.get(key) || {});
     if (order && Object.keys(order).length) all[sk] = order; else delete all[sk];
     if (Object.keys(all).length) store.set(key, all); else store.del(key);
   }
-  const myOrder = sk => Object.assign({}, ((store.get(mine("items.ord")) || {})[sk]) || {});
+  const orderOf = (who, sk) => Object.assign({}, ((store.get("items.ord_" + who) || {})[sk]) || {});
 
-  function setDishQty(sk, dishId, delta, alt) {
-    const cur = myOrder(sk);
-    if (alt && cur[alt] !== undefined) { if (cur[dishId] === undefined) cur[dishId] = cur[alt]; delete cur[alt]; }
+  function setDishQty(who, sk, dishId, delta, alt) {
+    const cur = orderOf(who, sk);
+    if (alt && alt !== dishId && cur[alt] !== undefined) { if (cur[dishId] === undefined) cur[dishId] = cur[alt]; delete cur[alt]; }
     const next = Math.max(0, Math.min(20, (parseInt(cur[dishId], 10) || 0) + delta));
     if (next > 0) cur[dishId] = next; else delete cur[dishId];
-    writeMyOrder(sk, cur);
+    writeOrder(who, sk, cur);
   }
 
-  function addCustomMenuItem(sk, kind, name) {
+  function addCustomMenuItem(who, sk, kind, name) {
     const clean = String(name || "").trim().slice(0, 70); if (!clean) return;
     const id = "c" + Date.now().toString(36) + authInfo().me;
     const key = mine("items.madd"), all = Object.assign({}, store.get(key) || {});
     all[sk] = (all[sk] || []).slice(-40).concat({ id, k: kind === "drink" ? "drink" : "food", n: clean });
     store.set(key, all);
-    setDishQty(sk, id, 1);
+    setDishQty(who, sk, id, 1);
   }
 
   function voteStats(sugKey) {
@@ -848,15 +849,16 @@ if (typeof document !== "undefined") {
     const T = target(id, oid); if (!T) return;
     if (oid == null && choices(T.it) && !winner(T.it)) mode = "vote"; // no restaurant yet, so no menu to pick from
     cleared = null;
-    pickState = { id, mode, oid, di: dayIx };
+    pickState = { id, mode, oid, di: dayIx, who: authInfo().me };
     if (F("info").classList.contains("over")) closeInfo(); // it sits above the sheet that is about to show
     drawPick();
     F("pick").hidden = false;
   }
   function closePick() { F("pick").hidden = true; pickState = null; cleared = null; }
 
+  const pickWho = () => pickState && pickState.who != null ? pickState.who : authInfo().me; // whose portions the buttons change
   function drawDishRow(m, os) {
-    const me = os.A.me, myQty = Math.max(0, parseInt((os.perAcc[me] || {})[m.id], 10) || 0);
+    const me = pickWho(), myQty = Math.max(0, parseInt((os.perAcc[me] || {})[m.id], 10) || 0);
     const tags = [0, 1, 2].map(i => {
       const q = Math.max(0, parseInt((os.perAcc[i] || {})[m.id], 10) || 0);
       return q > 0 ? `<span class="vtag${i === me ? " me" : ""}">${esc(os.A.nm(i))} ${q}</span>` : "";
@@ -883,20 +885,21 @@ if (typeof document !== "undefined") {
       return;
     }
 
-    const os = orderStats(sk, it);
+    const os = orderStats(sk, it), who = pickWho(), me = os.A.me;
     const recapBtn = !os.totalN
       ? `<button type="button" class="ordb" data-openrecap="1"><div class="ordh"><b>Rekap Pesanan Meja</b><em style="color:var(--mute);font-weight:500">Kosong</em></div><div class="ords"><span style="color:var(--mute)">Tekan + pada makanan atau minuman di bawah.</span></div></button>`
       : `<button type="button" class="ordb" data-openrecap="1"><div class="ordh"><b>Rekap Pesanan Meja</b><em>Lihat daftar besar ›</em></div><div class="ords"><span>${os.foodN} Makanan · ${os.drinkN} Minuman</span><i>${os.totalRp ? "Est. " + rp(os.totalRp) : ""}</i></div></button>`;
 
-    F("pick").querySelector(".in").innerHTML = `<div class="gh"><span class="c k-food">${I("food")}${esc(os.A.nm(os.A.me))}</span><button type="button" class="px btn" aria-label="Close">${I("x")}</button></div>
+    F("pick").querySelector(".in").innerHTML = `<div class="gh"><span class="c k-food">${I("food")}${esc(os.A.nm(who))}</span><button type="button" class="px btn" aria-label="Close">${I("x")}</button></div>
       <h3>Pick your food</h3>
       <p class="when">${esc(it.rest || (Q ? Q[0] : it.title))} · pesan dulu dari HP</p>
       <button type="button" class="msp" data-share="${esc(it.id)}">${I("share")}Share</button>
       ${choices(it) ? `<button type="button" class="msp" data-openpick="vote" data-id="${esc(it.id)}">Ganti vote</button>` : ""}
+      <div class="msfor"><span>Pilih untuk</span>${[me, ...[0, 1, 2].filter(i => i !== me)].map(i => `<button type="button" class="msp${i === who ? " on" : ""}" data-who="${i}" aria-pressed="${i === who}">${esc(os.A.nm(i))}</button>`).join("")}</div>
       ${recapBtn}
-      ${Object.keys(os.perAcc[os.A.me]).length ? `<button type="button" class="msp" data-clear>Kosongkan pilihanku</button>` : cleared && cleared.sk === sk ? `<p class="mnote">Pilihanmu dikosongkan. <button type="button" class="msp" data-unclear>Urungkan</button></p>` : ""}
-      <div class="psec"><div class="psech"><b style="color:var(--food)">Makanan</b><span>Porsi ${esc(os.A.nm(os.A.me))}</span></div>${os.cat.foods.length ? os.cat.foods.map(m => drawDishRow(m, os)).join("") : `<p class="mnote" style="margin:4px 0">Belum ada daftar makanan. Tambahkan di kolom bawah.</p>`}</div>
-      <div class="psec"><div class="psech"><b style="color:var(--spot)">Minuman</b><span>Porsi ${esc(os.A.nm(os.A.me))}</span></div>${os.cat.drinks.length ? os.cat.drinks.map(m => drawDishRow(m, os)).join("") : `<p class="mnote" style="margin:4px 0">Belum ada daftar minuman. Tambahkan di kolom bawah.</p>`}</div>
+      ${Object.keys(os.perAcc[who]).length ? `<button type="button" class="msp" data-clear>Kosongkan ${who === me ? "pilihanku" : "pilihan " + esc(os.A.nm(who))}</button>` : cleared && cleared.sk === sk && cleared.who === who ? `<p class="mnote">${who === me ? "Pilihanmu" : "Pilihan " + esc(os.A.nm(who))} dikosongkan. <button type="button" class="msp" data-unclear>Urungkan</button></p>` : ""}
+      <div class="psec"><div class="psech"><b style="color:var(--food)">Makanan</b><span>Porsi ${esc(os.A.nm(who))}</span></div>${os.cat.foods.length ? os.cat.foods.map(m => drawDishRow(m, os)).join("") : `<p class="mnote" style="margin:4px 0">Belum ada daftar makanan. Tambahkan di kolom bawah.</p>`}</div>
+      <div class="psec"><div class="psech"><b style="color:var(--spot)">Minuman</b><span>Porsi ${esc(os.A.nm(who))}</span></div>${os.cat.drinks.length ? os.cat.drinks.map(m => drawDishRow(m, os)).join("") : `<p class="mnote" style="margin:4px 0">Belum ada daftar minuman. Tambahkan di kolom bawah.</p>`}</div>
       <form class="pcust" id="f-pcust"><select name="k" aria-label="Jenis"><option value="food">Makanan</option><option value="drink">Minuman</option></select><input name="n" type="text" maxlength="70" placeholder="Tulis menu tambahan…" required><button type="submit" class="msp on" style="flex:none">+</button></form>`;
   }
 
@@ -1282,17 +1285,20 @@ if (typeof document !== "undefined") {
     const qb = e.target.closest("[data-q]");
     if (qb && pickState) {
       const T = target(pickState.id, pickState.oid, pickState.di);
-      if (T) { cleared = null; setDishQty(T.sk, qb.dataset.q, +qb.dataset.d, qb.dataset.alt); buzz(); drawPick(); if (!F("recap").hidden) drawRecap(); if (infoId === T.raw.id) reInfo(); renderDay(); }
+      if (T) { cleared = null; setDishQty(pickWho(), T.sk, qb.dataset.q, +qb.dataset.d, qb.dataset.alt); buzz(); drawPick(); if (!F("recap").hidden) drawRecap(); if (infoId === T.raw.id) reInfo(); renderDay(); }
       return;
     }
     const cl = e.target.closest("[data-clear],[data-unclear]");
     if (cl && pickState) {
       const T = target(pickState.id, pickState.oid, pickState.di); if (!T) return;
       const { sk } = T;
-      if ("clear" in cl.dataset) { cleared = { sk, order: myOrder(sk) }; writeMyOrder(sk, null); }
-      else if (cleared && cleared.sk === sk) { writeMyOrder(sk, cleared.order); cleared = null; }
+      const who = pickWho();
+      if ("clear" in cl.dataset) { cleared = { who, sk, order: orderOf(who, sk) }; writeOrder(who, sk, null); }
+      else if (cleared && cleared.sk === sk && cleared.who === who) { writeOrder(who, sk, cleared.order); cleared = null; }
       buzz(); drawPick(); if (infoId === T.raw.id) reInfo(); renderDay(); return;
     }
+    const wb = e.target.closest("[data-who]");
+    if (wb && pickState) { pickState.who = +wb.dataset.who; buzz(); drawPick(); return; }
     const dp = e.target.closest("[data-dph]");
     if (dp) { openDish(dp.dataset.dph); return; }
     const vb = e.target.closest("[data-vpick]");
@@ -1335,7 +1341,7 @@ if (typeof document !== "undefined") {
     if (e.target && e.target.id === "f-pcust" && pickState) {
       e.preventDefault();
       const T = target(pickState.id, pickState.oid, pickState.di);
-      if (T) { cleared = null; addCustomMenuItem(T.sk, e.target.k.value, e.target.n.value); drawPick(); if (infoId === T.raw.id) reInfo(); renderDay(); }
+      if (T) { cleared = null; addCustomMenuItem(pickWho(), T.sk, e.target.k.value, e.target.n.value); drawPick(); if (infoId === T.raw.id) reInfo(); renderDay(); }
     }
   });
   if (F("f-mq")) {
