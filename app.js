@@ -849,7 +849,7 @@ if (typeof document !== "undefined") {
     const T = target(id, oid); if (!T) return;
     if (oid == null && choices(T.it) && !winner(T.it)) mode = "vote"; // no restaurant yet, so no menu to pick from
     cleared = null;
-    pickState = { id, mode, oid, di: dayIx, who: authInfo().me };
+    pickState = { id, mode, oid, di: dayIx, who: authInfo().me, show: "all" };
     if (F("info").classList.contains("over")) closeInfo(); // it sits above the sheet that is about to show
     drawPick();
     F("pick").hidden = false;
@@ -885,7 +885,7 @@ if (typeof document !== "undefined") {
       return;
     }
 
-    const os = orderStats(sk, it), who = pickWho(), me = os.A.me;
+    const os = orderStats(sk, it), who = pickWho(), me = os.A.me, cat = pickState.show || "all";
     const recapBtn = !os.totalN
       ? `<button type="button" class="ordb" data-openrecap="1"><div class="ordh"><b>Rekap Pesanan Meja</b><em style="color:var(--mute);font-weight:500">Kosong</em></div><div class="ords"><span style="color:var(--mute)">Tekan + pada makanan atau minuman di bawah.</span></div></button>`
       : `<button type="button" class="ordb" data-openrecap="1"><div class="ordh"><b>Rekap Pesanan Meja</b><em>Lihat daftar besar ›</em></div><div class="ords"><span>${os.foodN} Makanan · ${os.drinkN} Minuman</span><i>${os.totalRp ? "Est. " + rp(os.totalRp) : ""}</i></div></button>`;
@@ -898,9 +898,10 @@ if (typeof document !== "undefined") {
       <div class="msfor"><span>Pilih untuk</span>${[me, ...[0, 1, 2].filter(i => i !== me)].map(i => `<button type="button" class="msp${i === who ? " on" : ""}" data-who="${i}" aria-pressed="${i === who}">${esc(os.A.nm(i))}</button>`).join("")}</div>
       ${recapBtn}
       ${Object.keys(os.perAcc[who]).length ? `<button type="button" class="msp" data-clear>Kosongkan ${who === me ? "pilihanku" : "pilihan " + esc(os.A.nm(who))}</button>` : cleared && cleared.sk === sk && cleared.who === who ? `<p class="mnote">${who === me ? "Pilihanmu" : "Pilihan " + esc(os.A.nm(who))} dikosongkan. <button type="button" class="msp" data-unclear>Urungkan</button></p>` : ""}
-      <div class="psec"><div class="psech"><b style="color:var(--food)">Makanan</b><span>Porsi ${esc(os.A.nm(who))}</span></div>${os.cat.foods.length ? os.cat.foods.map(m => drawDishRow(m, os)).join("") : `<p class="mnote" style="margin:4px 0">Belum ada daftar makanan. Tambahkan di kolom bawah.</p>`}</div>
-      <div class="psec"><div class="psech"><b style="color:var(--spot)">Minuman</b><span>Porsi ${esc(os.A.nm(who))}</span></div>${os.cat.drinks.length ? os.cat.drinks.map(m => drawDishRow(m, os)).join("") : `<p class="mnote" style="margin:4px 0">Belum ada daftar minuman. Tambahkan di kolom bawah.</p>`}</div>
-      <form class="pcust" id="f-pcust"><select name="k" aria-label="Jenis"><option value="food">Makanan</option><option value="drink">Minuman</option></select><input name="n" type="text" maxlength="70" placeholder="Tulis menu tambahan…" required><button type="submit" class="msp on" style="flex:none">+</button></form>`;
+      <div class="pflt" role="group" aria-label="Kategori">${[["all", "Semua"], ["food", "Makanan"], ["drink", "Minuman"]].map(([k, t]) => `<button type="button" class="msp${k === cat ? " on" : ""}" data-pf="${k}" aria-pressed="${k === cat}">${t}</button>`).join("")}</div>
+      ${cat === "drink" ? "" : `<div class="psec"><div class="psech"><b style="color:var(--food)">Makanan</b><span>Porsi ${esc(os.A.nm(who))}</span></div>${os.cat.foods.length ? os.cat.foods.map(m => drawDishRow(m, os)).join("") : `<p class="mnote" style="margin:4px 0">Belum ada daftar makanan. Tambahkan di kolom bawah.</p>`}</div>`}
+      ${cat === "food" ? "" : `<div class="psec"><div class="psech"><b style="color:var(--spot)">Minuman</b><span>Porsi ${esc(os.A.nm(who))}</span></div>${os.cat.drinks.length ? os.cat.drinks.map(m => drawDishRow(m, os)).join("") : `<p class="mnote" style="margin:4px 0">Belum ada daftar minuman. Tambahkan di kolom bawah.</p>`}</div>`}
+      <form class="pcust" id="f-pcust"><input name="n" type="text" maxlength="70" placeholder="Tulis menu tambahan…" aria-label="Nama menu tambahan" required>${(cat === "drink" ? ["drink", "food"] : ["food", "drink"]).map(k => `<button type="submit" class="msp on" name="k" value="${k}">+ ${k === "food" ? "Makanan" : "Minuman"}</button>`).join("")}</form>`;
   }
 
   function openRecap() {
@@ -1297,6 +1298,8 @@ if (typeof document !== "undefined") {
       else if (cleared && cleared.sk === sk && cleared.who === who) { writeOrder(who, sk, cleared.order); cleared = null; }
       buzz(); drawPick(); if (infoId === T.raw.id) reInfo(); renderDay(); return;
     }
+    const pf = e.target.closest("[data-pf]");
+    if (pf && pickState) { pickState.show = pf.dataset.pf; buzz(); drawPick(); return; }
     const wb = e.target.closest("[data-who]");
     if (wb && pickState) { pickState.who = +wb.dataset.who; buzz(); drawPick(); return; }
     const dp = e.target.closest("[data-dph]");
@@ -1341,7 +1344,7 @@ if (typeof document !== "undefined") {
     if (e.target && e.target.id === "f-pcust" && pickState) {
       e.preventDefault();
       const T = target(pickState.id, pickState.oid, pickState.di);
-      if (T) { cleared = null; addCustomMenuItem(pickWho(), T.sk, e.target.k.value, e.target.n.value); drawPick(); if (infoId === T.raw.id) reInfo(); renderDay(); }
+      if (T) { cleared = null; const kind = (e.submitter && e.submitter.value) || "food"; if (pickState.show && pickState.show !== "all") pickState.show = kind; addCustomMenuItem(pickWho(), T.sk, kind, e.target.n.value); drawPick(); if (infoId === T.raw.id) reInfo(); renderDay(); }
     }
   });
   if (F("f-mq")) {
