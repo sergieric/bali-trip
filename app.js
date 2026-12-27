@@ -186,6 +186,7 @@ if (typeof document !== "undefined") {
   };
   // line icons, 24px grid, drawn here so they work offline
   const P = {
+    share: "M12 2v13M8 6l4-4 4 4M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7",
     food: "M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2M7 2v20M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3zm0 0v7",
     snack: "M12 2a10 10 0 1 0 10 10 4 4 0 0 1-5-5 4 4 0 0 1-5-5M8.5 8.5v.01M16 15.5v.01M12 12v.01M11 17v.01M7 14v.01",
     spot: "M13 8c0-2.76-2.46-5-5.5-5S2 5.24 2 8h2l1-1 1 1h4M13 7.14A5.82 5.82 0 0 1 16.5 6c3.04 0 5.5 2.24 5.5 5h-3l-1-1-1 1h-3M5.89 9.71c-2.15 2.15-2.3 5.47-.35 7.43l4.24-4.25.7-.7.71-.71 2.12-2.12c-1.95-1.96-5.27-1.8-7.42.35M11 15.5c.5 2.5-.17 4.5-1 6.5h4c2-5.5-.5-12-1-14",
@@ -836,7 +837,7 @@ if (typeof document !== "undefined") {
       ${detHtml(dk)}${Q && Q[3] === "k" ? detHtml(D.regionDet && D.regionDet.k) : ""}
       ${sugHtml(it.sug)}
       ${menuHtml(it)}
-      <div class="acts2">${Q ? `<a class="btn" href="${placeUrl(it.p)}" target="_blank" rel="noopener">${I("info")}Maps</a>` : ""}${galCount(it) ? `<button class="btn" data-g="${esc(it.id)}">${I("images")}Photos</button>` : ""}${pbFor(it).length ? `<button class="btn" data-pb="${esc(it.id)}">${I("rain")}Plan B</button>` : ""}<button class="btn" data-edit="${esc(it.id)}">${I("pencil")}Edit</button></div>`;
+      <div class="acts2">${Q ? `<a class="btn" href="${placeUrl(it.p)}" target="_blank" rel="noopener">${I("info")}Maps</a>` : ""}${galCount(it) ? `<button class="btn" data-g="${esc(it.id)}">${I("images")}Photos</button>` : ""}${pbFor(it).length ? `<button class="btn" data-pb="${esc(it.id)}">${I("rain")}Plan B</button>` : ""}<button class="btn" data-share="${esc(it.id)}">${I("share")}Share</button><button class="btn" data-edit="${esc(it.id)}">${I("pencil")}Edit</button></div>`;
     F("info").hidden = false;
   }
   function closeInfo() { F("info").hidden = true; F("info").classList.remove("over"); infoId = infoOpt = null; }
@@ -890,6 +891,7 @@ if (typeof document !== "undefined") {
     F("pick").querySelector(".in").innerHTML = `<div class="gh"><span class="c k-food">${I("food")}${esc(os.A.nm(os.A.me))}</span><button type="button" class="px btn" aria-label="Close">${I("x")}</button></div>
       <h3>Pick your food</h3>
       <p class="when">${esc(it.rest || (Q ? Q[0] : it.title))} · pesan dulu dari HP</p>
+      <button type="button" class="msp" data-share="${esc(it.id)}">${I("share")}Share</button>
       ${choices(it) ? `<button type="button" class="msp" data-openpick="vote" data-id="${esc(it.id)}">Ganti vote</button>` : ""}
       ${recapBtn}
       ${Object.keys(os.perAcc[os.A.me]).length ? `<button type="button" class="msp" data-clear>Kosongkan pilihanku</button>` : cleared && cleared.sk === sk ? `<p class="mnote">Pilihanmu dikosongkan. <button type="button" class="msp" data-unclear>Urungkan</button></p>` : ""}
@@ -1268,6 +1270,8 @@ if (typeof document !== "undefined") {
     }
     const pen = e.target.closest("#list .pen");
     if (pen) { openEdit(pen.closest(".item").dataset.id); return; }
+    const sh = e.target.closest("[data-share]");
+    if (sh) { share(sh.dataset.share); return; }
     const op = e.target.closest("[data-openpick]");
     if (op) { openPick(op.dataset.id, op.dataset.openpick, op.dataset.opt); return; }
     if (e.target.closest("#pick .px") || e.target.id === "pick") { closePick(); return; }
@@ -1362,8 +1366,50 @@ if (typeof document !== "undefined") {
 
   useWx(store.get("wx"));
   renderTrip(); renderDates(); renderDay(); renderCredits(); renderContacts(); renderLaundry(); show(tab);
-  window.APP = { suggest: suggestFor, orders, refresh() { fillPlaces(); renderDates(); renderDay(); if (tab === "map") renderMap(); if (!$("#x-contacts .ctadd[open]")) renderContacts(); if (infoId && !F("info").hidden) reInfo(); if (pickState && !F("pick").hidden && !(document.activeElement && document.activeElement.closest("#f-pcust"))) drawPick(); if (pickState && !F("recap").hidden) drawRecap(); } };
+  // ----- share a stop: the link names only the day and the stop; items.ask also takes the other phones there -----
+  const foodMode = raw => { const it = chosen(raw); return hasFoodMenu(it) && !(choices(it) && !winner(it)) ? "food" : "info"; };
+  const findStop = (d, id) => { const di = D.days.findIndex(x => x.id === d), it = di < 0 ? null : getItems(D.days[di]).find(x => x.id === id); return it ? { di, it } : null; };
+  function share(id) {
+    const day = D.days[pickState ? pickState.di : dayIx], f = findStop(day.id, id); if (!f) return;
+    const it = chosen(f.it), m = foodMode(f.it), name = it.rest || (D.places[it.p] || [])[0] || it.title;
+    const url = location.origin + location.pathname + "#a=" + day.id + "." + id;
+    const text = (m === "food" ? "Yuk pilih menu di " + name : "Cek " + it.title + " ya") + ". Buka app Bali Trip dari home screen, nanti langsung ke sini.";
+    store.set("items.ask", { d: day.id, id, m, by: authInfo().me, at: Date.now() });
+    if (navigator.share) navigator.share({ text, url }).catch(() => { });
+    else Promise.resolve().then(() => navigator.clipboard.writeText(text + " " + url)).then(() => toast("Link disalin"), () => toast("Tidak bisa menyalin link"));
+  }
+  function openStop(f, m) {
+    const day = D.days[f.di], id = f.it.id;
+    closeInfo(); closePick();
+    if (f.it.g && grpOf(day) !== f.it.g) store.set("grp." + day.id, f.it.g);
+    dayIx = f.di; store.set("day", dayIx); show("itin"); renderDates(); renderDay();
+    if (m === "food") openPick(id, "food"); else openInfo(id);
+  }
+  function fromLink() {
+    const h = /^#a=([\w-]+)\.([\w-]+)$/.exec(location.hash), f = h && findStop(h[1], h[2]); if (!f) return; // not there yet: tried again after the next update
+    history.replaceState(null, "", location.pathname + location.search);
+    const a = store.get("items.ask"); if (a && a.d === h[1] && a.id === h[2]) store.set("askSeen", a.at);
+    openStop(f, foodMode(f.it));
+  }
+  const BUSY = ["sheet", "info", "gal", "edit", "pick", "recap", "msb", "msf", "mscat", "msask"].map(x => "#" + x + ":not([hidden])").concat(".ctadd[open]").join();
+  function checkAsk() {
+    const a = store.get("items.ask");
+    if (document.hidden || !a || a.by === authInfo().me || !(Date.now() - a.at < 108e5) || store.get("askSeen") === a.at) return;
+    const f = findStop(a.d, a.id); if (!f) return;
+    store.set("askSeen", a.at);
+    const el = document.activeElement;
+    if (!(el && el.matches("input,textarea,select")) && !document.querySelector(BUSY)) return openStop(f, a.m);
+    let bar = F("askbar"); if (!bar) { bar = document.createElement("button"); bar.id = "askbar"; bar.type = "button"; document.body.append(bar); }
+    bar.textContent = authInfo().nm(a.by) + " ajak lihat " + f.it.title + " · Buka";
+    bar.onclick = () => { bar.hidden = true; const now = findStop(a.d, a.id); if (now) openStop(now, a.m); };
+    bar.hidden = false; clearTimeout(checkAsk.t); checkAsk.t = setTimeout(() => bar.hidden = true, 15000);
+  }
+  const arrive = () => { fromLink(); checkAsk(); };
+  addEventListener("hashchange", fromLink); document.addEventListener("visibilitychange", checkAsk);
+
+  window.APP = { suggest: suggestFor, orders, refresh() { fillPlaces(); renderDates(); renderDay(); if (tab === "map") renderMap(); if (!$("#x-contacts .ctadd[open]")) renderContacts(); if (infoId && !F("info").hidden) reInfo(); if (pickState && !F("pick").hidden && !(document.activeElement && document.activeElement.closest("#f-pcust"))) drawPick(); if (pickState && !F("recap").hidden) drawRecap(); arrive(); } };
   freshWx(); setInterval(freshWx, 6e5); document.addEventListener("visibilitychange", freshWx); addEventListener("online", freshWx);
   window.addEventListener("load", initSort);
+  setTimeout(arrive);
 }
 }

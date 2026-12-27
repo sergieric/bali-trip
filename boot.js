@@ -69,6 +69,8 @@
         const newer = queue[key] !== q; // changed again while this was on its way
         if (!newer) { delete queue[key]; put(K.queue, queue); }
         const cur = j.ok && j.result.conflict ? j.result.current : null;
+        // "look at this" from a share: the newest one wins, so send it again on top of the other
+        if (cur && key === "items.ask") { queue[key] = { value: newer ? queue[key].value : q.value, base: cur.v }; put(K.queue, queue); clearTimeout(mark.t); mark.t = setTimeout(push, 800); continue; }
         // a conflict holding what we sent means an earlier try was saved and only the answer got lost
         if (cur && JSON.stringify(cur.value) !== JSON.stringify(q.value)) { delete queue[key]; put(K.queue, queue); applyEdits({ [key]: cur }); window.APP && APP.refresh(); toast("Someone else changed this day first. Showing their version."); }
         else if (j.ok) {
@@ -134,6 +136,11 @@
   function showSignin(msg) {
     document.body.classList.add("locked"); $("signin").hidden = false;
     const err = $("si-err"); err.textContent = msg || ""; err.hidden = !msg;
+    // an iPhone opens shared links in Safari, which does not share the home screen app's sign-in
+    if (/^#a=/.test(location.hash) && /iPhone|iPad|iPod/.test(navigator.userAgent) && !navigator.standalone && !$("si-link")) {
+      const p = document.createElement("p"); p.id = "si-link"; p.className = "msnote"; p.textContent = "Sudah ada Bali Trip di home screen? Buka dari sana, nanti langsung ke sini. Kalau belum, masuk di bawah.";
+      $("si-form").before(p);
+    }
   }
   // right after the code: where should people pay you? Skipped when this person already saved an account.
   async function askBank() {
