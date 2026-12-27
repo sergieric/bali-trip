@@ -207,7 +207,7 @@
   function drawSettle(err) {
     const me = L.me, can = "account" in L && L.account !== undefined, admin = me === 0;
     const open = L.receipts.filter(r => !r.final).length;
-    win("Settle up", L.pays.length ? h("p", { class: "msnote", text: "The fewest transfers that make everyone even." }) : h("p", { class: "msnote", text: "Everyone is even. Nothing to transfer." }),
+    win("Settle up", L.pays.length ? h("p", { class: "msnote", text: "What each person owes the other directly, after transfers already made." }) : h("p", { class: "msnote", text: "Everyone is even. Nothing to transfer." }),
       open ? h("p", { class: "unc", text: open + (open > 1 ? " bills are" : " bill is") + " not counted yet. Pick every item first, or these amounts will change." }) : null,
       err ? h("p", { class: "unc", text: err }) : null,
       ...L.pays.map(p => {
