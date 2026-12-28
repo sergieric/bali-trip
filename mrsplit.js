@@ -23,7 +23,7 @@
   const face = () => { const s = document.createElementNS("http://www.w3.org/2000/svg", "svg"); s.setAttribute("class", "rf"); s.setAttribute("aria-hidden", "true"); const u = document.createElementNS("http://www.w3.org/2000/svg", "use"); u.setAttribute("href", "#mrf"); s.append(u); return s; };
 
   let auth = LIVE ? ls.get(K.auth) : { token: "sample", me: BALI.msDemo.me, names: BALI.msDemo.names };
-  let photoData = null, delAsk = false, pctAsk = false;
+  let photoData = null, delAsk = false, pctAsk = false, payAsk = false;
   // the photo is one element kept across redraws, so an enlarged photo stays enlarged; drawn: what the open window shows
   let photoEl = null, drawn = "";
   const sig = b => JSON.stringify([b, window.APP && APP.suggest ? APP.suggest(b) : null]);
@@ -290,7 +290,7 @@
     if ((j.ok || p && p.ok) && APP.billShown(r.id)) APP.showBillPhotos(info);
   }
   async function openBill(id) {
-    openId = id; bill = null; photoData = null; photoEl = null; delAsk = false; picAsk = false; pctAsk = false; const m = document.getElementById("msb"); m.hidden = false; drawBill();
+    openId = id; bill = null; photoData = null; photoEl = null; delAsk = false; picAsk = false; pctAsk = false; payAsk = false; const m = document.getElementById("msb"); m.hidden = false; drawBill();
     const j = await api({ api: "get", id }); if (openId !== id) return;
     if (j.ok) { bill = j.result; drawBill(); loadPhoto(id); } else if (!onAuth(j)) msg(j.error);
   }
@@ -312,12 +312,21 @@
     inn.append(h("div", { class: "msact" },
       bill.photo ? h("button", { class: "msp", onclick: showPhoto, text: photoData ? "Hide photo" : "Show photo" }) : null,
       owner ? h("button", { class: "msp", onclick: () => openEdit(), text: "Edit" }) : null,
+      owner ? h("button", { class: "msp", onclick: () => { payAsk = !payAsk; drawBill(); }, text: "Change payer" }) : null,
       h("button", { class: "msp", disabled: picBusy, onclick: () => { picAsk = !picAsk; picFor = bill.id; drawBill(); }, text: picBusy ? "Saving photo…" : "Change photo" }),
       owner ? h("button", { class: "msp" + (bill.pct ? " on" : ""), onclick: () => { pctAsk = !pctAsk; drawBill(); }, text: "Split by %" }) : null,
       owner ? h("button", { class: "msp del", onclick: () => { delAsk = true; drawBill(); }, text: "Delete" }) : null));
     if (picAsk && !picBusy) inn.append(h("div", { class: "msact mspic" }, thumb(bill),
       h("label", { class: "msp", for: "msbcam" }, "Take photo"), h("label", { class: "msp", for: "msbgal" }, "Choose from gallery"),
       bill.pic ? h("button", { class: "msp", onclick: () => savePic(bill.id, ""), text: "Use Mr. Split" }) : null));
+    if (payAsk) {
+      const id = bill.id, save = async (b, payer) => {
+        if (payer === bill.payer) { payAsk = false; return drawBill(); }
+        b.disabled = true; busy++; seq++; const j = await api({ api: "edit", id, payer }); busy--; b.disabled = false;
+        if (j.ok) { if (openId === id) { bill = j.result; payAsk = false; drawBill(); } refresh(true); } else if (!onAuth(j)) msg(j.net ? "No connection. Nothing saved." : j.error);
+      };
+      inn.append(h("div", { class: "msfor" }, h("span", { text: "Paid by" }), [0, 1, 2].map(i => h("button", { class: "msp" + (bill.payer === i ? " on" : ""), onclick: e => save(e.currentTarget, i), text: nm(i) }))));
+    }
     if (delAsk) inn.append(h("div", { class: "msconf" }, h("p", { text: "Hapus bill ini untuk semua orang? Tidak bisa dibatalkan." }),
       h("button", { class: "btn big del", onclick: removeBill, text: "Yes, delete" }), h("button", { class: "btn", onclick: () => { delAsk = false; drawBill(); }, text: "Cancel" })));
     if (pctAsk) {
