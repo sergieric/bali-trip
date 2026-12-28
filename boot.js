@@ -129,14 +129,16 @@
     await load("app.js"); await load("mrsplit.js");
     setInterval(pull, 20000);
     document.addEventListener("visibilitychange", pull); addEventListener("online", pull);
-    pull(); if (!fresh) freshen();
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) freshen(); }); // an app left in the background is resumed, not started
+    pull(); if (fresh) checked = Date.now(); else freshen();
   }
-  let fresh = false, shown = ""; // fresh: the trip text came from the server in this visit
+  let fresh = false, shown = "", checked = 0, due = false; // fresh: the trip text came from the server in this visit
   async function freshen() { // newer trip text is saved, then the page reloads once to show it
-    const j = await api({ api: "trip" }, 45000); if (!j.ok) return;
+    if (Date.now() - checked < 60000) return; checked = Date.now(); // not on every quick app switch
+    const j = await api({ api: "trip" }, 45000); if (!j.ok) { checked = 0; return; } // failed: try at the next open
     const changed = JSON.stringify([j.result.data, j.result.html]) !== shown;
     trip.data = j.result.data; trip.html = j.result.html;
-    if (put(K.trip, trip) && changed) reloadWhenFree();
+    if (put(K.trip, trip) && changed && !due) { due = true; reloadWhenFree(); }
   }
   // never under somebody's hands: not while a window is open, a field is in use, a receipt is being sent or an edit is unsent
   const OPEN = ["sheet", "info", "gal", "edit", "pick", "recap", "msb", "msf", "mscat", "msask"].map(id => "#" + id + ":not([hidden])").concat(".ctadd[open]").join();
